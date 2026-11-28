@@ -582,6 +582,7 @@ public:
                     source.y = (imageHeight_ - source.h) / 2.0f;
                 }
             }
+<<<<<<< HEAD
 
             SDL_RenderTexture(renderer, texture_, &source, &target);
         }
@@ -1520,6 +1521,949 @@ public:
 
         for (const Widget* child : sortedChildren()) {
             child->draw(renderer);
+||||||| a6e95e8
+=======
+
+            SDL_RenderTexture(renderer, texture_, &source, &target);
+        }
+
+        for (const Widget* child : sortedChildren()) {
+            child->draw(renderer);
+        }
+    }
+};
+
+struct TextLabelConfig {
+    Widget* parent = nullptr;
+    Dim x{};
+    Dim y{};
+    Dim width{};
+    Dim height{};
+    HexColor bgColor{};
+    int zIndex = 0;
+    int fontSize = 16;
+    bool visible = true;
+    std::string text;
+    std::string align = "center";
+    TTF_Font* font = nullptr;
+    HexColor textcolor = fromHexRGB(0xFFFFFF);
+};
+
+class TextLabel : public Widget {
+private:
+    std::string fontPath_ = "/usr/share/fonts/TTF/Hack-Regular.ttf";
+    bool ownsFont_ = false;
+
+    bool reloadFont() {
+        if (fontPath_.empty() || fontSize <= 0) {
+            return false;
+        }
+
+        TTF_Font* replacement =
+            TTF_OpenFont(fontPath_.c_str(), static_cast<float>(fontSize));
+
+        if (!replacement) {
+            std::cerr << "nyuGUI: could not open font '" << fontPath_
+                      << "': " << SDL_GetError() << '\n';
+            return false;
+        }
+
+        if (ownsFont_ && font) {
+            TTF_CloseFont(font);
+        }
+
+        font = replacement;
+        ownsFont_ = true;
+        return true;
+    }
+
+protected:
+    virtual HexColor getDrawBackgroundColor() const {
+        return bgColor;
+    }
+
+    virtual HexColor getDrawTextColor() const {
+        return textcolor;
+    }
+
+    virtual std::string getDrawText() const {
+        return text;
+    }
+
+public:
+    std::string text;
+    std::string align = "center";
+    TTF_Font* font = nullptr;
+    HexColor textcolor = fromHexRGB(0xFFFFFF);
+    int fontSize = 16;
+
+    explicit TextLabel(const TextLabelConfig& opts = {})
+        : Widget(WidgetConfig{
+              .parent = opts.parent,
+              .x = opts.x,
+              .y = opts.y,
+              .width = opts.width,
+              .height = opts.height,
+              .bgColor = opts.bgColor,
+              .zIndex = opts.zIndex,
+              .visible = opts.visible
+          }),
+          text(opts.text),
+          align(opts.align),
+          font(opts.font),
+          textcolor(opts.textcolor),
+          fontSize(opts.fontSize) {
+        if (font) {
+            fontPath_.clear();
+            ownsFont_ = false;
+        } else {
+            reloadFont();
+        }
+
+        if (align != "left" && align != "center" && align != "right") {
+            align = "center";
+        }
+    }
+
+    ~TextLabel() override {
+        if (ownsFont_ && font) {
+            TTF_CloseFont(font);
+        }
+        font = nullptr;
+    }
+
+    TextLabel& setText(std::string value) {
+        text = std::move(value);
+        return *this;
+    }
+
+    TextLabel& setAlign(std::string value) {
+        if (value == "left" || value == "center" || value == "right") {
+            align = std::move(value);
+        } else {
+            std::cerr << "nyuGUI: align must be left, center, or right\n";
+        }
+        return *this;
+    }
+
+    TextLabel& setTextColor(HexColor color) {
+        textcolor = color;
+        return *this;
+    }
+
+    TextLabel& setTextColor(uint32_t rgb, Uint8 alpha = 255) {
+        textcolor = fromHexRGB(rgb, alpha);
+        return *this;
+    }
+
+    TextLabel& setFontSize(int value) {
+        if (value <= 0) {
+            std::cerr << "nyuGUI: font size must be greater than zero\n";
+            return *this;
+        }
+
+        fontSize = value;
+        if (!fontPath_.empty()) {
+            reloadFont();
+        } else {
+            std::cerr << "nyuGUI: setFontSize cannot resize an externally "
+                         "provided TTF_Font; use setFontFile instead\n";
+        }
+        return *this;
+    }
+
+    TextLabel& setFontFile(std::string path) {
+        if (path.empty()) {
+            std::cerr << "nyuGUI: font path cannot be empty\n";
+            return *this;
+        }
+
+        std::string oldPath = fontPath_;
+        fontPath_ = std::move(path);
+
+        if (!reloadFont()) {
+            fontPath_ = std::move(oldPath);
+        }
+        return *this;
+    }
+
+    TextLabel& setFont(TTF_Font* value) {
+        if (ownsFont_ && font) {
+            TTF_CloseFont(font);
+        }
+
+        font = value;
+        ownsFont_ = false;
+        fontPath_.clear();
+        return *this;
+    }
+
+    TextLabel& setParent(Widget* value) {
+        Widget::setParent(value);
+        return *this;
+    }
+
+    TextLabel& setX(Dim value) {
+        Widget::setX(value);
+        return *this;
+    }
+
+    TextLabel& setY(Dim value) {
+        Widget::setY(value);
+        return *this;
+    }
+
+    TextLabel& setWidth(Dim value) {
+        Widget::setWidth(value);
+        return *this;
+    }
+
+    TextLabel& setHeight(Dim value) {
+        Widget::setHeight(value);
+        return *this;
+    }
+
+    TextLabel& setPosition(Dim newX, Dim newY) {
+        Widget::setPosition(newX, newY);
+        return *this;
+    }
+
+    TextLabel& setSize(Dim newWidth, Dim newHeight) {
+        Widget::setSize(newWidth, newHeight);
+        return *this;
+    }
+
+    TextLabel& setBackgroundColor(HexColor color) {
+        Widget::setBackgroundColor(color);
+        return *this;
+    }
+
+    TextLabel& setBackgroundColor(uint32_t rgb, Uint8 alpha = 255) {
+        Widget::setBackgroundColor(rgb, alpha);
+        return *this;
+    }
+
+    TextLabel& setZIndex(int value) {
+        Widget::setZIndex(value);
+        return *this;
+    }
+
+    TextLabel& setVisible(bool value) {
+        Widget::setVisible(value);
+        return *this;
+    }
+
+    TextLabel& bringToFront() {
+        Widget::bringToFront();
+        return *this;
+    }
+
+    TextLabel& sendToBack() {
+        Widget::sendToBack();
+        return *this;
+    }
+
+    void draw(SDL_Renderer* renderer) const override {
+        if (!renderer || !visible) {
+            return;
+        }
+
+        const auto real = get_real_size();
+        const float xPos = static_cast<float>(real[0]);
+        const float yPos = static_cast<float>(real[1]);
+        const float w = static_cast<float>(real[2]);
+        const float h = static_cast<float>(real[3]);
+
+        const SDL_FRect background{xPos, yPos, w, h};
+        const HexColor drawColor = getDrawBackgroundColor();
+
+        SDL_SetRenderDrawColor(
+            renderer, drawColor.r, drawColor.g, drawColor.b, drawColor.a
+        );
+        SDL_RenderFillRect(renderer, &background);
+
+        const std::string drawText = getDrawText();
+        const HexColor drawTextColor = getDrawTextColor();
+
+        if (font && !drawText.empty()) {
+            const SDL_Color color{
+                drawTextColor.r,
+                drawTextColor.g,
+                drawTextColor.b,
+                drawTextColor.a
+            };
+
+            SDL_Surface* surface = TTF_RenderText_Blended(
+                font,
+                drawText.c_str(),
+                drawText.size(),
+                color
+            );
+
+            if (surface) {
+                SDL_Texture* texture =
+                    SDL_CreateTextureFromSurface(renderer, surface);
+
+                if (texture) {
+                    const float textW = static_cast<float>(surface->w);
+                    const float textH = static_cast<float>(surface->h);
+
+                    float textX = xPos;
+                    if (align == "center") {
+                        textX = xPos + (w - textW) / 2.0f;
+                    } else if (align == "right") {
+                        textX = xPos + w - textW;
+                    }
+
+                    const float textY = yPos + (h - textH) / 2.0f;
+                    const SDL_FRect destination{textX, textY, textW, textH};
+
+                    SDL_RenderTexture(renderer, texture, nullptr, &destination);
+                    SDL_DestroyTexture(texture);
+                }
+
+                SDL_DestroySurface(surface);
+            }
+        }
+
+        for (const Widget* child : sortedChildren()) {
+            child->draw(renderer);
+        }
+    }
+};
+
+class TextButton : public TextLabel {
+private:
+    HexColor normalColor_ = fromHexRGB(0x0078D7);
+    HexColor hoverColor_ = fromHexRGB(0x008CF0);
+    HexColor pressedColor_ = fromHexRGB(0x005AAA);
+
+    bool hovered_ = false;
+    bool pressed_ = false;
+
+    std::function<void()> onClick_;
+
+protected:
+    HexColor getDrawBackgroundColor() const override {
+        if (pressed_) return pressedColor_;
+        if (hovered_) return hoverColor_;
+        return normalColor_;
+    }
+
+public:
+    TextButton() = default;
+
+    TextButton& setOnClick(std::function<void()> callback) {
+        onClick_ = std::move(callback);
+        return *this;
+    }
+
+    void click() {
+        if (onClick_) {
+            onClick_();
+        }
+    }
+
+    TextButton& setNormalColor(HexColor color) {
+        normalColor_ = color;
+        return *this;
+    }
+
+    TextButton& setNormalColor(uint32_t rgb, Uint8 alpha = 255) {
+        normalColor_ = fromHexRGB(rgb, alpha);
+        return *this;
+    }
+
+    TextButton& setHoverColor(HexColor color) {
+        hoverColor_ = color;
+        return *this;
+    }
+
+    TextButton& setHoverColor(uint32_t rgb, Uint8 alpha = 255) {
+        hoverColor_ = fromHexRGB(rgb, alpha);
+        return *this;
+    }
+
+    TextButton& setPressedColor(HexColor color) {
+        pressedColor_ = color;
+        return *this;
+    }
+
+    TextButton& setPressedColor(uint32_t rgb, Uint8 alpha = 255) {
+        pressedColor_ = fromHexRGB(rgb, alpha);
+        return *this;
+    }
+
+    TextButton& setHovered(bool value) {
+        hovered_ = value;
+        return *this;
+    }
+
+    TextButton& setPressed(bool value) {
+        pressed_ = value;
+        return *this;
+    }
+
+    TextButton& setText(std::string value) {
+        TextLabel::setText(std::move(value));
+        return *this;
+    }
+
+    TextButton& setAlign(std::string value) {
+        TextLabel::setAlign(std::move(value));
+        return *this;
+    }
+
+    TextButton& setTextColor(HexColor color) {
+        TextLabel::setTextColor(color);
+        return *this;
+    }
+
+    TextButton& setTextColor(uint32_t rgb, Uint8 alpha = 255) {
+        TextLabel::setTextColor(rgb, alpha);
+        return *this;
+    }
+
+    TextButton& setFontSize(int value) {
+        TextLabel::setFontSize(value);
+        return *this;
+    }
+
+    TextButton& setFontFile(std::string path) {
+        TextLabel::setFontFile(std::move(path));
+        return *this;
+    }
+
+    TextButton& setFont(TTF_Font* value) {
+        TextLabel::setFont(value);
+        return *this;
+    }
+
+    TextButton& setParent(Widget* value) {
+        TextLabel::setParent(value);
+        return *this;
+    }
+
+    TextButton& setX(Dim value) {
+        TextLabel::setX(value);
+        return *this;
+    }
+
+    TextButton& setY(Dim value) {
+        TextLabel::setY(value);
+        return *this;
+    }
+
+    TextButton& setWidth(Dim value) {
+        TextLabel::setWidth(value);
+        return *this;
+    }
+
+    TextButton& setHeight(Dim value) {
+        TextLabel::setHeight(value);
+        return *this;
+    }
+
+    TextButton& setPosition(Dim newX, Dim newY) {
+        TextLabel::setPosition(newX, newY);
+        return *this;
+    }
+
+    TextButton& setSize(Dim newWidth, Dim newHeight) {
+        TextLabel::setSize(newWidth, newHeight);
+        return *this;
+    }
+
+    TextButton& setBackgroundColor(HexColor color) {
+        TextLabel::setBackgroundColor(color);
+        return *this;
+    }
+
+    TextButton& setBackgroundColor(uint32_t rgb, Uint8 alpha = 255) {
+        TextLabel::setBackgroundColor(rgb, alpha);
+        return *this;
+    }
+
+    TextButton& setZIndex(int value) {
+        TextLabel::setZIndex(value);
+        return *this;
+    }
+
+    TextButton& setVisible(bool value) {
+        TextLabel::setVisible(value);
+        return *this;
+    }
+
+    TextButton& bringToFront() {
+        TextLabel::bringToFront();
+        return *this;
+    }
+
+    TextButton& sendToBack() {
+        TextLabel::sendToBack();
+        return *this;
+    }
+};
+
+struct TextInputConfig {
+    Widget* parent = nullptr;
+    Dim x{};
+    Dim y{};
+    Dim width{};
+    Dim height{};
+    HexColor bgColor{};
+    int zIndex = 0;
+    int fontSize = 16;
+    bool visible = true;
+    std::string text;
+    TTF_Font* font = nullptr;
+    HexColor textcolor = fromHexRGB(0xFFFFFF);
+
+    std::string placeholder;
+    HexColor placeholderColor = fromHexRGB(0x888888);
+
+    HexColor focusedBgColor = fromHexRGB(0x252525);
+    HexColor hoverBgColor = fromHexRGB(0x202020);
+
+    HexColor borderColor = fromHexRGB(0x555555);
+    HexColor focusedBorderColor = fromHexRGB(0x0078D7);
+    HexColor cursorColor = fromHexRGB(0xFFFFFF);
+
+    int padding = 6;
+    std::size_t maxLength = 0;   // in characters, 0 = unlimited
+    bool password = false;
+
+    std::function<void(const std::string&)> onTextChanged;
+    std::function<void(const std::string&)> onSubmit;
+};
+
+class TextInput : public TextLabel {
+private:
+    std::string placeholder_;
+    HexColor placeholderColor_;
+
+    HexColor focusedBgColor_;
+    HexColor hoverBgColor_;
+    HexColor borderColor_;
+    HexColor focusedBorderColor_;
+    HexColor cursorColor_;
+
+    int padding_;
+    std::size_t maxLength_;
+    bool password_;
+
+    bool focused_ = false;
+    bool hovered_ = false;
+
+    std::size_t cursorPosition_ = 0;   // byte index into text
+
+    mutable int scrollX_ = 0;
+    mutable Uint64 lastCursorBlink_ = 0;
+    mutable bool cursorVisible_ = true;
+
+    std::function<void(const std::string&)> onTextChanged_;
+    std::function<void(const std::string&)> onSubmit_;
+
+    // ---------- UTF-8 helpers ----------
+    static std::size_t nextCharacter(const std::string& value, std::size_t position) {
+        if (position >= value.size()) return value.size();
+        ++position;
+        while (position < value.size() &&
+               (static_cast<unsigned char>(value[position]) & 0xC0) == 0x80) {
+            ++position;
+        }
+        return position;
+    }
+
+    static std::size_t previousCharacter(const std::string& value, std::size_t position) {
+        if (position == 0) return 0;
+        --position;
+        while (position > 0 &&
+               (static_cast<unsigned char>(value[position]) & 0xC0) == 0x80) {
+            --position;
+        }
+        return position;
+    }
+
+    static std::size_t countCharacters(const std::string& value) {
+        std::size_t count = 0;
+        for (unsigned char c : value) {
+            if ((c & 0xC0) != 0x80) ++count;
+        }
+        return count;
+    }
+
+    // ---------- internals ----------
+    void notifyChanged() {
+        if (onTextChanged_) onTextChanged_(text);
+    }
+
+    void resetCursorBlink() {
+        cursorVisible_ = true;
+        lastCursorBlink_ = SDL_GetTicks();
+    }
+
+    // What actually gets drawn for a slice of the text (handles password mode)
+    std::string displayString(const std::string& raw) const {
+        if (!password_) return raw;
+        return std::string(countCharacters(raw), '*');
+    }
+
+    int measure(const std::string& value) const {
+        if (!font || value.empty()) return 0;
+        int w = 0, h = 0;
+        TTF_GetStringSize(font, value.c_str(), value.size(), &w, &h);
+        return w;
+    }
+
+    void insertText(std::string input) {
+        // strip control characters / newlines
+        input.erase(
+            std::remove_if(input.begin(), input.end(),
+                [](unsigned char c) { return c < 0x20 || c == 0x7F; }),
+            input.end()
+        );
+        if (input.empty()) return;
+
+        if (maxLength_ > 0) {
+            const std::size_t current = countCharacters(text);
+            if (current >= maxLength_) return;
+
+            const std::size_t allowed = maxLength_ - current;
+            std::size_t bytePos = 0;
+            std::size_t chars = 0;
+            while (bytePos < input.size() && chars < allowed) {
+                bytePos = nextCharacter(input, bytePos);
+                ++chars;
+            }
+            input.resize(bytePos);
+        }
+
+        text.insert(cursorPosition_, input);
+        cursorPosition_ += input.size();
+        resetCursorBlink();
+        notifyChanged();
+    }
+
+protected:
+    HexColor getDrawBackgroundColor() const override {
+        if (focused_) return focusedBgColor_;
+        if (hovered_) return hoverBgColor_;
+        return bgColor;
+    }
+
+public:
+    explicit TextInput(const TextInputConfig& opts = {})
+        : TextLabel(TextLabelConfig{
+              .parent = opts.parent,
+              .x = opts.x,
+              .y = opts.y,
+              .width = opts.width,
+              .height = opts.height,
+              .bgColor = opts.bgColor,
+              .zIndex = opts.zIndex,
+              .fontSize = opts.fontSize,
+              .visible = opts.visible,
+              .text = opts.text,
+              .align = "left",
+              .font = opts.font,
+              .textcolor = opts.textcolor
+          }),
+          placeholder_(opts.placeholder),
+          placeholderColor_(opts.placeholderColor),
+          focusedBgColor_(opts.focusedBgColor),
+          hoverBgColor_(opts.hoverBgColor),
+          borderColor_(opts.borderColor),
+          focusedBorderColor_(opts.focusedBorderColor),
+          cursorColor_(opts.cursorColor),
+          padding_(opts.padding),
+          maxLength_(opts.maxLength),
+          password_(opts.password),
+          onTextChanged_(opts.onTextChanged),
+          onSubmit_(opts.onSubmit) {
+        cursorPosition_ = text.size();
+        align = "left";
+    }
+
+    // ---------- setters ----------
+    TextInput& setText(std::string value) {
+        text = std::move(value);
+        cursorPosition_ = text.size();
+        scrollX_ = 0;
+        resetCursorBlink();
+        notifyChanged();
+        return *this;
+    }
+
+    const std::string& getText() const { return text; }
+
+    TextInput& setPlaceholder(std::string value) { placeholder_ = std::move(value); return *this; }
+    TextInput& setPlaceholderColor(HexColor c) { placeholderColor_ = c; return *this; }
+    TextInput& setFocusedBackgroundColor(HexColor c) { focusedBgColor_ = c; return *this; }
+    TextInput& setHoverBackgroundColor(HexColor c) { hoverBgColor_ = c; return *this; }
+    TextInput& setBorderColor(HexColor c) { borderColor_ = c; return *this; }
+    TextInput& setFocusedBorderColor(HexColor c) { focusedBorderColor_ = c; return *this; }
+    TextInput& setCursorColor(HexColor c) { cursorColor_ = c; return *this; }
+    TextInput& setPadding(int value) { padding_ = std::max(0, value); return *this; }
+    TextInput& setPassword(bool value) { password_ = value; return *this; }
+
+    TextInput& setMaxLength(std::size_t value) {
+        maxLength_ = value;
+        return *this;
+    }
+
+    TextInput& setOnTextChanged(std::function<void(const std::string&)> cb) {
+        onTextChanged_ = std::move(cb);
+        return *this;
+    }
+
+    TextInput& setOnSubmit(std::function<void(const std::string&)> cb) {
+        onSubmit_ = std::move(cb);
+        return *this;
+    }
+
+    TextInput& setFocused(bool value) {
+        if (focused_ == value) return *this;
+        focused_ = value;
+        resetCursorBlink();
+        return *this;
+    }
+
+    TextInput& setHovered(bool value) {
+        hovered_ = value;
+        return *this;
+    }
+
+    bool isFocused() const { return focused_; }
+
+    // ---------- chaining overrides ----------
+    TextInput& setParent(Widget* v) { TextLabel::setParent(v); return *this; }
+    TextInput& setX(Dim v) { TextLabel::setX(v); return *this; }
+    TextInput& setY(Dim v) { TextLabel::setY(v); return *this; }
+    TextInput& setWidth(Dim v) { TextLabel::setWidth(v); return *this; }
+    TextInput& setHeight(Dim v) { TextLabel::setHeight(v); return *this; }
+    TextInput& setPosition(Dim x_, Dim y_) { TextLabel::setPosition(x_, y_); return *this; }
+    TextInput& setSize(Dim w, Dim h) { TextLabel::setSize(w, h); return *this; }
+    TextInput& setBackgroundColor(HexColor c) { TextLabel::setBackgroundColor(c); return *this; }
+    TextInput& setBackgroundColor(uint32_t rgb, Uint8 a = 255) { TextLabel::setBackgroundColor(rgb, a); return *this; }
+    TextInput& setTextColor(HexColor c) { TextLabel::setTextColor(c); return *this; }
+    TextInput& setTextColor(uint32_t rgb, Uint8 a = 255) { TextLabel::setTextColor(rgb, a); return *this; }
+    TextInput& setFontSize(int v) { TextLabel::setFontSize(v); return *this; }
+    TextInput& setFontFile(std::string p) { TextLabel::setFontFile(std::move(p)); return *this; }
+    TextInput& setFont(TTF_Font* f) { TextLabel::setFont(f); return *this; }
+    TextInput& setZIndex(int v) { TextLabel::setZIndex(v); return *this; }
+    TextInput& setVisible(bool v) { TextLabel::setVisible(v); return *this; }
+    TextInput& bringToFront() { TextLabel::bringToFront(); return *this; }
+    TextInput& sendToBack() { TextLabel::sendToBack(); return *this; }
+
+    // ---------- input ----------
+    // Place the cursor at the character nearest to the clicked x position.
+    void handleMouseDown(float mouseX) {
+        if (!font) return;
+
+        const auto real = get_real_size();
+        const int local = static_cast<int>(mouseX) - real[0] - padding_ + scrollX_;
+
+        std::size_t best = 0;
+        int bestDistance = std::abs(local);   // distance to position 0
+
+        std::size_t pos = 0;
+        while (pos < text.size()) {
+            pos = nextCharacter(text, pos);
+            const int w = measure(displayString(text.substr(0, pos)));
+            const int distance = std::abs(local - w);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = pos;
+            }
+        }
+
+        cursorPosition_ = best;
+        resetCursorBlink();
+    }
+
+    void handleEvent(const SDL_Event& event) {
+        if (!focused_) return;
+
+        if (event.type == SDL_EVENT_TEXT_INPUT) {
+            insertText(event.text.text);
+            return;
+        }
+
+        if (event.type != SDL_EVENT_KEY_DOWN) return;
+
+        const bool ctrl = (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+
+        if (ctrl && event.key.key == SDLK_V) {
+            if (SDL_HasClipboardText()) {
+                char* clip = SDL_GetClipboardText();
+                if (clip) {
+                    insertText(clip);
+                    SDL_free(clip);
+                }
+            }
+            return;
+        }
+
+        switch (event.key.key) {
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER:
+                if (!event.key.repeat && onSubmit_) onSubmit_(text);
+                break;
+
+            case SDLK_LEFT:
+                cursorPosition_ = previousCharacter(text, cursorPosition_);
+                resetCursorBlink();
+                break;
+
+            case SDLK_RIGHT:
+                cursorPosition_ = nextCharacter(text, cursorPosition_);
+                resetCursorBlink();
+                break;
+
+            case SDLK_HOME:
+                cursorPosition_ = 0;
+                resetCursorBlink();
+                break;
+
+            case SDLK_END:
+                cursorPosition_ = text.size();
+                resetCursorBlink();
+                break;
+
+            case SDLK_BACKSPACE:
+                if (cursorPosition_ > 0) {
+                    const std::size_t previous = previousCharacter(text, cursorPosition_);
+                    text.erase(previous, cursorPosition_ - previous);
+                    cursorPosition_ = previous;
+                    resetCursorBlink();
+                    notifyChanged();
+                }
+                break;
+
+            case SDLK_DELETE:
+                if (cursorPosition_ < text.size()) {
+                    const std::size_t next = nextCharacter(text, cursorPosition_);
+                    text.erase(cursorPosition_, next - cursorPosition_);
+                    resetCursorBlink();
+                    notifyChanged();
+                }
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    // ---------- drawing ----------
+    void draw(SDL_Renderer* renderer) const override {
+        if (!renderer || !visible) return;
+
+        const auto real = get_real_size();
+        const SDL_FRect box{
+            static_cast<float>(real[0]), static_cast<float>(real[1]),
+            static_cast<float>(real[2]), static_cast<float>(real[3])
+        };
+
+        // background
+        const HexColor bg = getDrawBackgroundColor();
+        SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, bg.a);
+        SDL_RenderFillRect(renderer, &box);
+
+        if (font) {
+            const int innerW = std::max(0, real[2] - padding_ * 2);
+            const int lineH = TTF_GetFontHeight(font);
+
+            const bool showPlaceholder =
+                text.empty() && !focused_ && !placeholder_.empty();
+
+            const std::string shown = showPlaceholder
+                ? placeholder_
+                : displayString(text);
+
+            // horizontal scrolling: keep the cursor inside the visible area
+            if (showPlaceholder) {
+                scrollX_ = 0;
+            } else {
+                const int fullW = measure(shown);
+                const int cursorPx =
+                    measure(displayString(text.substr(0, cursorPosition_)));
+
+                const int maxScroll = std::max(0, fullW - innerW + 1);
+                scrollX_ = std::min(scrollX_, maxScroll);
+
+                if (cursorPx - scrollX_ > innerW) scrollX_ = cursorPx - innerW;
+                if (cursorPx - scrollX_ < 0) scrollX_ = cursorPx;
+                scrollX_ = std::max(0, scrollX_);
+            }
+
+            const SDL_Rect clip{
+                real[0] + padding_, real[1],
+                innerW + 1, real[3]
+            };
+            SDL_SetRenderClipRect(renderer, &clip);
+
+            // text
+            if (!shown.empty()) {
+                const HexColor tc = showPlaceholder ? placeholderColor_ : textcolor;
+                const SDL_Color color{tc.r, tc.g, tc.b, tc.a};
+
+                SDL_Surface* surface =
+                    TTF_RenderText_Blended(font, shown.c_str(), shown.size(), color);
+
+                if (surface) {
+                    SDL_Texture* texture =
+                        SDL_CreateTextureFromSurface(renderer, surface);
+
+                    if (texture) {
+                        const SDL_FRect dest{
+                            static_cast<float>(real[0] + padding_ - scrollX_),
+                            static_cast<float>(real[1]) +
+                                (static_cast<float>(real[3]) - surface->h) / 2.0f,
+                            static_cast<float>(surface->w),
+                            static_cast<float>(surface->h)
+                        };
+                        SDL_RenderTexture(renderer, texture, nullptr, &dest);
+                        SDL_DestroyTexture(texture);
+                    }
+                    SDL_DestroySurface(surface);
+                }
+            }
+
+            // cursor
+            if (focused_) {
+                const Uint64 now = SDL_GetTicks();
+                if (now - lastCursorBlink_ >= 500) {
+                    cursorVisible_ = !cursorVisible_;
+                    lastCursorBlink_ = now;
+                }
+
+                if (cursorVisible_) {
+                    const int cursorPx =
+                        measure(displayString(text.substr(0, cursorPosition_)));
+
+                    const float cx =
+                        static_cast<float>(real[0] + padding_ + cursorPx - scrollX_);
+                    const float cy =
+                        static_cast<float>(real[1] + (real[3] - lineH) / 2);
+
+                    SDL_SetRenderDrawColor(renderer,
+                        cursorColor_.r, cursorColor_.g, cursorColor_.b, cursorColor_.a);
+                    SDL_RenderLine(renderer, cx, cy, cx, cy + static_cast<float>(lineH));
+                }
+            }
+
+            SDL_SetRenderClipRect(renderer, nullptr);
+        }
+
+        // border
+        const HexColor bc = focused_ ? focusedBorderColor_ : borderColor_;
+        SDL_SetRenderDrawColor(renderer, bc.r, bc.g, bc.b, bc.a);
+        SDL_RenderRect(renderer, &box);
+
+        for (const Widget* child : sortedChildren()) {
+            child->draw(renderer);
+>>>>>>> 1c715b8b55c719fd16c13cbdb8a0c5489b18d601
         }
     }
 };
@@ -1743,6 +2687,7 @@ public:
                     running = false;
                 }
 
+<<<<<<< HEAD
                 if (focusedInput_ &&
                     (event.type == SDL_EVENT_TEXT_INPUT ||
                      event.type == SDL_EVENT_KEY_DOWN)) {
@@ -1783,6 +2728,50 @@ public:
                     }
                 }
 
+||||||| a6e95e8
+=======
+                // Forward typing and key events to the focused input
+                if (focusedInput_ &&
+                    (event.type == SDL_EVENT_TEXT_INPUT ||
+                     event.type == SDL_EVENT_KEY_DOWN)) {
+                    focusedInput_->handleEvent(event);
+                }
+
+                if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                    Widget* hit = hitTest(
+                        static_cast<int>(event.motion.x),
+                        static_cast<int>(event.motion.y)
+                    );
+
+                    TextButton* button = findButton(hit);
+                    TextInput* input = findInput(hit);
+
+                    if (hoveredInput_ != input) {
+                        if (hoveredInput_) {
+                            hoveredInput_->setHovered(false);
+                        }
+
+                        hoveredInput_ = input;
+
+                        if (hoveredInput_) {
+                            hoveredInput_->setHovered(true);
+                        }
+                    }
+
+                    if (hoveredButton_ != button) {
+                        if (hoveredButton_) {
+                            hoveredButton_->setHovered(false);
+                        }
+
+                        hoveredButton_ = button;
+
+                        if (hoveredButton_) {
+                            hoveredButton_->setHovered(true);
+                        }
+                    }
+                }
+
+>>>>>>> 1c715b8b55c719fd16c13cbdb8a0c5489b18d601
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
                     event.button.button == SDL_BUTTON_LEFT) {
                     Widget* hit = hitTest(
