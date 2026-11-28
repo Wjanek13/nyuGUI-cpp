@@ -2030,7 +2030,7 @@ struct TextInputConfig {
     HexColor cursorColor = fromHexRGB(0xFFFFFF);
 
     int padding = 6;
-    std::size_t maxLength = 0;   // in characters, 0 = unlimited
+    std::size_t maxLength = 0;
     bool password = false;
 
     std::function<void(const std::string&)> onTextChanged;
@@ -2055,7 +2055,7 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
 
-    std::size_t cursorPosition_ = 0;   // byte index into text
+    std::size_t cursorPosition_ = 0;
 
     mutable int scrollX_ = 0;
     mutable Uint64 lastCursorBlink_ = 0;
@@ -2064,7 +2064,7 @@ private:
     std::function<void(const std::string&)> onTextChanged_;
     std::function<void(const std::string&)> onSubmit_;
 
-    // ---------- UTF-8 helpers ----------
+
     static std::size_t nextCharacter(const std::string& value, std::size_t position) {
         if (position >= value.size()) return value.size();
         ++position;
@@ -2093,7 +2093,7 @@ private:
         return count;
     }
 
-    // ---------- internals ----------
+
     void notifyChanged() {
         if (onTextChanged_) onTextChanged_(text);
     }
@@ -2103,7 +2103,7 @@ private:
         lastCursorBlink_ = SDL_GetTicks();
     }
 
-    // What actually gets drawn for a slice of the text (handles password mode)
+
     std::string displayString(const std::string& raw) const {
         if (!password_) return raw;
         return std::string(countCharacters(raw), '*');
@@ -2117,7 +2117,7 @@ private:
     }
 
     void insertText(std::string input) {
-        // strip control characters / newlines
+
         input.erase(
             std::remove_if(input.begin(), input.end(),
                 [](unsigned char c) { return c < 0x20 || c == 0x7F; }),
@@ -2185,7 +2185,7 @@ public:
         align = "left";
     }
 
-    // ---------- setters ----------
+
     TextInput& setText(std::string value) {
         text = std::move(value);
         cursorPosition_ = text.size();
@@ -2236,7 +2236,7 @@ public:
 
     bool isFocused() const { return focused_; }
 
-    // ---------- chaining overrides ----------
+
     TextInput& setParent(Widget* v) { TextLabel::setParent(v); return *this; }
     TextInput& setX(Dim v) { TextLabel::setX(v); return *this; }
     TextInput& setY(Dim v) { TextLabel::setY(v); return *this; }
@@ -2256,8 +2256,8 @@ public:
     TextInput& bringToFront() { TextLabel::bringToFront(); return *this; }
     TextInput& sendToBack() { TextLabel::sendToBack(); return *this; }
 
-    // ---------- input ----------
-    // Place the cursor at the character nearest to the clicked x position.
+
+
     void handleMouseDown(float mouseX) {
         if (!font) return;
 
@@ -2265,7 +2265,7 @@ public:
         const int local = static_cast<int>(mouseX) - real[0] - padding_ + scrollX_;
 
         std::size_t best = 0;
-        int bestDistance = std::abs(local);   // distance to position 0
+        int bestDistance = std::abs(local);
 
         std::size_t pos = 0;
         while (pos < text.size()) {
@@ -2355,7 +2355,7 @@ public:
         }
     }
 
-    // ---------- drawing ----------
+
     void draw(SDL_Renderer* renderer) const override {
         if (!renderer || !visible) return;
 
@@ -2365,7 +2365,7 @@ public:
             static_cast<float>(real[2]), static_cast<float>(real[3])
         };
 
-        // background
+
         const HexColor bg = getDrawBackgroundColor();
         SDL_SetRenderDrawColor(renderer, bg.r, bg.g, bg.b, bg.a);
         SDL_RenderFillRect(renderer, &box);
@@ -2381,7 +2381,7 @@ public:
                 ? placeholder_
                 : displayString(text);
 
-            // horizontal scrolling: keep the cursor inside the visible area
+
             if (showPlaceholder) {
                 scrollX_ = 0;
             } else {
@@ -2403,7 +2403,7 @@ public:
             };
             SDL_SetRenderClipRect(renderer, &clip);
 
-            // text
+
             if (!shown.empty()) {
                 const HexColor tc = showPlaceholder ? placeholderColor_ : textcolor;
                 const SDL_Color color{tc.r, tc.g, tc.b, tc.a};
@@ -2430,7 +2430,7 @@ public:
                 }
             }
 
-            // cursor
+
             if (focused_) {
                 const Uint64 now = SDL_GetTicks();
                 if (now - lastCursorBlink_ >= 500) {
@@ -2456,7 +2456,7 @@ public:
             SDL_SetRenderClipRect(renderer, nullptr);
         }
 
-        // border
+
         const HexColor bc = focused_ ? focusedBorderColor_ : borderColor_;
         SDL_SetRenderDrawColor(renderer, bc.r, bc.g, bc.b, bc.a);
         SDL_RenderRect(renderer, &box);
@@ -2730,7 +2730,7 @@ public:
 
 ||||||| a6e95e8
 =======
-                // Forward typing and key events to the focused input
+
                 if (focusedInput_ &&
                     (event.type == SDL_EVENT_TEXT_INPUT ||
                      event.type == SDL_EVENT_KEY_DOWN)) {
