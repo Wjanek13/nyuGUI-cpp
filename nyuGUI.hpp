@@ -116,6 +116,13 @@ public:
             }
         }
     }
+    static void closeAll() {
+        auto& m = entries();
+        for (auto& [key, entry] : m) {
+            if (entry.font) TTF_CloseFont(entry.font);
+        }
+        m.clear();
+    }
 };
 
 struct ImageData {
@@ -1860,6 +1867,7 @@ public:
         }
 
         if (ttfInitialized_) {
+            FontCache::closeAll();
             TTF_Quit();
             ttfInitialized_ = false;
         }
