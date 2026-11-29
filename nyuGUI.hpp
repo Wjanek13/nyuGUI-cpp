@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +23,10 @@ struct HexColor {
     Uint8 b = 0;
     Uint8 a = 255;
 };
+
+inline bool sameColor(const HexColor& a, const HexColor& b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
 
 inline HexColor fromHexRGB(uint32_t rgb, Uint8 alpha = 255) {
     return {
@@ -49,6 +55,163 @@ struct Dim {
     int offset = 0;
 };
 
+inline std::uint64_t& nyuGpuGeneration() {
+    static std::uint64_t generation = 1;
+    return generation;
+}
+
+inline void nyuDestroyTexture(SDL_Texture* texture, std::uint64_t generation) {
+    if (texture && generation == nyuGpuGeneration()) {
+        SDL_DestroyTexture(texture);
+    }
+}
+
+class FontCache {
+    struct Entry {
+        TTF_Font* font = nullptr;
+        int refs = 0;
+    };
+
+    static std::map<std::pair<std::string, int>, Entry>& entries() {
+        static std::map<std::pair<std::string, int>, Entry> m;
+        return m;
+    }
+
+public:
+    static const std::string& defaultFontPath() {
+        static const std::string path = "/usr/share/fonts/TTF/Hack-Regular.ttf";
+        return path;
+    }
+
+    static TTF_Font* acquire(const std::string& path, int size) {
+        auto key = std::make_pair(path, size);
+        auto& m = entries();
+
+        auto it = m.find(key);
+        if (it != m.end()) {
+            ++it->second.refs;
+            return it->second.font;
+        }
+
+        TTF_Font* font = TTF_OpenFont(path.c_str(), static_cast<float>(size));
+        if (!font) {
+            return nullptr;
+        }
+
+        m[key] = Entry{font, 1};
+        return font;
+    }
+
+    static void release(TTF_Font* font) {
+        if (!font) return;
+
+        auto& m = entries();
+        for (auto it = m.begin(); it != m.end(); ++it) {
+            if (it->second.font == font) {
+                if (--it->second.refs <= 0) {
+                    TTF_CloseFont(font);
+                    m.erase(it);
+                }
+                return;
+            }
+        }
+    }
+};
+
+struct ImageData {
+    SDL_Texture* texture = nullptr;
+    int width = 0;
+    int height = 0;
+    bool owned = false;
+    std::uint64_t generation = 0;
+
+    ImageData() = default;
+    ImageData(const ImageData&) = delete;
+    ImageData& operator=(const ImageData&) = delete;
+
+    ~ImageData() {
+        if (owned) {
+            nyuDestroyTexture(texture, generation);
+        }
+    }
+};
+
+class ImageCache {
+    static std::map<std::string, std::weak_ptr<ImageData>>& entries() {
+        static std::map<std::string, std::weak_ptr<ImageData>> m;
+        return m;
+    }
+
+public:
+    static int& maxDimension() {
+        static int value = 2048;
+        return value;
+    }
+
+    static std::shared_ptr<ImageData> get(SDL_Renderer* renderer, const std::string& path) {
+        if (!renderer || path.empty()) return nullptr;
+
+        auto& m = entries();
+
+        auto it = m.find(path);
+        if (it != m.end()) {
+            if (auto existing = it->second.lock()) {
+                if (existing->generation == nyuGpuGeneration()) {
+                    return existing;
+                }
+            }
+            m.erase(it);
+        }
+
+        SDL_Surface* surface = IMG_Load(path.c_str());
+        if (!surface) {
+            std::cerr << "nyuGUI: could not load image '" << path
+                      << "': " << SDL_GetError() << '\n';
+            return nullptr;
+        }
+
+        const int limit = maxDimension();
+        if (limit > 0 && (surface->w > limit || surface->h > limit)) {
+            const float scale =
+                static_cast<float>(limit) /
+                static_cast<float>(std::max(surface->w, surface->h));
+            const int nw = std::max(1, static_cast<int>(surface->w * scale));
+            const int nh = std::max(1, static_cast<int>(surface->h * scale));
+
+            if (SDL_Surface* scaled =
+                    SDL_ScaleSurface(surface, nw, nh, SDL_SCALEMODE_LINEAR)) {
+                SDL_DestroySurface(surface);
+                surface = scaled;
+            }
+        }
+
+        SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+        if (!texture) {
+            std::cerr << "nyuGUI: could not create image texture: "
+                      << SDL_GetError() << '\n';
+            SDL_DestroySurface(surface);
+            return nullptr;
+        }
+
+        auto data = std::make_shared<ImageData>();
+        data->texture = texture;
+        data->width = surface->w;
+        data->height = surface->h;
+        data->owned = true;
+        data->generation = nyuGpuGeneration();
+
+        SDL_DestroySurface(surface);
+
+        for (auto e = m.begin(); e != m.end();) {
+            if (e->second.expired()) e = m.erase(e);
+            else ++e;
+        }
+
+        m[path] = data;
+        return data;
+    }
+};
+
 class Widget;
 
 struct WidgetConfig {
@@ -73,7 +236,7 @@ public:
     bool visible = true;
 
     Widget* parent = nullptr;
-    std::vector<Widget*> children;
+    mutable std::vector<Widget*> children;
 
     explicit Widget(const WidgetConfig& opts = {})
         : x(opts.x),
@@ -256,24 +419,29 @@ public:
         return *this;
     }
 
-    std::vector<Widget*> sortedChildren() const {
-        std::vector<Widget*> ordered;
-        ordered.reserve(children.size());
-
-        for (Widget* child : children) {
-            if (child && child->parent == this) {
-                ordered.push_back(child);
+    const std::vector<Widget*>& orderedChildren() const {
+        bool sorted = true;
+        for (std::size_t i = 1; i < children.size(); ++i) {
+            if (children[i - 1]->zIndex > children[i]->zIndex) {
+                sorted = false;
+                break;
             }
         }
 
-        std::stable_sort(
-            ordered.begin(),
-            ordered.end(),
-            [](const Widget* a, const Widget* b) {
-                return a->zIndex < b->zIndex;
-            }
-        );
-        return ordered;
+        if (!sorted) {
+            std::stable_sort(
+                children.begin(),
+                children.end(),
+                [](const Widget* a, const Widget* b) {
+                    return a->zIndex < b->zIndex;
+                }
+            );
+        }
+        return children;
+    }
+
+    std::vector<Widget*> sortedChildren() const {
+        return orderedChildren();
     }
 
     bool containsPoint(int px, int py) const {
@@ -291,7 +459,7 @@ public:
             return nullptr;
         }
 
-        auto ordered = sortedChildren();
+        const auto& ordered = orderedChildren();
         for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
             if (Widget* hit = (*it)->hitTest(px, py)) {
                 return hit;
@@ -319,7 +487,7 @@ public:
         );
         SDL_RenderFillRect(renderer, &rect);
 
-        for (const Widget* child : sortedChildren()) {
+        for (const Widget* child : orderedChildren()) {
             child->draw(renderer);
         }
     }
@@ -346,54 +514,30 @@ struct ImageLabelConfig {
 
 class ImageLabel : public Widget {
 private:
-    mutable SDL_Texture* texture_ = nullptr;
-    mutable bool ownsTexture_ = false;
-    mutable int imageWidth_ = 0;
-    mutable int imageHeight_ = 0;
+    mutable std::shared_ptr<ImageData> image_;
+    mutable bool loadFailed_ = false;
     std::string imagePath_;
 
     void unloadTexture() {
-        if (ownsTexture_ && texture_) {
-            SDL_DestroyTexture(texture_);
-        }
-
-        texture_ = nullptr;
-        ownsTexture_ = false;
-        imageWidth_ = 0;
-        imageHeight_ = 0;
+        image_.reset();
+        loadFailed_ = false;
     }
 
     bool loadTexture(SDL_Renderer* renderer) const {
-        if (texture_ || imagePath_.empty() || !renderer) {
-            return texture_ != nullptr;
+        if (image_ && image_->generation == nyuGpuGeneration()) {
+            return true;
         }
+        image_.reset();
 
-        SDL_Surface* surface = IMG_Load(imagePath_.c_str());
-
-        if (!surface) {
-            std::cerr << "nyuGUI: could not load image '" << imagePath_
-                      << "': " << SDL_GetError() << '\n';
+        if (loadFailed_ || imagePath_.empty() || !renderer) {
             return false;
         }
 
-        SDL_Texture* replacement =
-            SDL_CreateTextureFromSurface(renderer, surface);
-
-        if (!replacement) {
-            std::cerr << "nyuGUI: could not create image texture: "
-                      << SDL_GetError() << '\n';
-            SDL_DestroySurface(surface);
+        image_ = ImageCache::get(renderer, imagePath_);
+        if (!image_) {
+            loadFailed_ = true;
             return false;
         }
-
-        imageWidth_ = surface->w;
-        imageHeight_ = surface->h;
-
-        SDL_DestroySurface(surface);
-
-        texture_ = replacement;
-        ownsTexture_ = true;
-
         return true;
     }
 
@@ -414,9 +558,7 @@ public:
           imagePath_(opts.image),
           scaleMode(opts.scaleMode) {}
 
-    ~ImageLabel() override {
-        unloadTexture();
-    }
+    ~ImageLabel() override = default;
 
     ImageLabel(const ImageLabel&) = delete;
     ImageLabel& operator=(const ImageLabel&) = delete;
@@ -435,10 +577,13 @@ public:
             return *this;
         }
 
-        texture_ = texture;
-        imageWidth_ = imageWidth;
-        imageHeight_ = imageHeight;
-        ownsTexture_ = false;
+        auto data = std::make_shared<ImageData>();
+        data->texture = texture;
+        data->width = imageWidth;
+        data->height = imageHeight;
+        data->owned = false;
+        data->generation = nyuGpuGeneration();
+        image_ = std::move(data);
 
         return *this;
     }
@@ -549,13 +694,16 @@ public:
 
         if (destination.w > 0 && destination.h > 0 &&
             loadTexture(renderer) &&
-            imageWidth_ > 0 && imageHeight_ > 0) {
+            image_->width > 0 && image_->height > 0) {
+
+            const int imageWidth = image_->width;
+            const int imageHeight = image_->height;
 
             SDL_FRect source{
                 0.0f,
                 0.0f,
-                static_cast<float>(imageWidth_),
-                static_cast<float>(imageHeight_)
+                static_cast<float>(imageWidth),
+                static_cast<float>(imageHeight)
             };
 
             SDL_FRect target = destination;
@@ -576,17 +724,17 @@ public:
 
                 if (imageAspect > targetAspect) {
                     source.w = source.h * targetAspect;
-                    source.x = (imageWidth_ - source.w) / 2.0f;
+                    source.x = (imageWidth - source.w) / 2.0f;
                 } else {
                     source.h = source.w / targetAspect;
-                    source.y = (imageHeight_ - source.h) / 2.0f;
+                    source.y = (imageHeight - source.h) / 2.0f;
                 }
             }
 
-            SDL_RenderTexture(renderer, texture_, &source, &target);
+            SDL_RenderTexture(renderer, image_->texture, &source, &target);
         }
 
-        for (const Widget* child : sortedChildren()) {
+        for (const Widget* child : orderedChildren()) {
             child->draw(renderer);
         }
     }
@@ -610,33 +758,112 @@ struct TextLabelConfig {
 
 class TextLabel : public Widget {
 private:
-    std::string fontPath_ = "/usr/share/fonts/TTF/Hack-Regular.ttf";
+    std::string fontPath_;
+    bool externalFont_ = false;
     bool ownsFont_ = false;
+    unsigned fontVersion_ = 0;
+
+    mutable SDL_Texture* textTexture_ = nullptr;
+    mutable std::uint64_t textTextureGeneration_ = 0;
+    mutable std::string cachedText_;
+    mutable HexColor cachedColor_{};
+    mutable TTF_Font* cachedFont_ = nullptr;
+    mutable unsigned cachedFontVersion_ = 0;
+    mutable float cachedW_ = 0.0f;
+    mutable float cachedH_ = 0.0f;
+
+    void releaseFont() {
+        if (ownsFont_ && font) {
+            FontCache::release(font);
+        }
+        ownsFont_ = false;
+    }
 
     bool reloadFont() {
-        if (fontPath_.empty() || fontSize <= 0) {
+        if (externalFont_ || fontSize <= 0) {
             return false;
         }
 
-        TTF_Font* replacement =
-            TTF_OpenFont(fontPath_.c_str(), static_cast<float>(fontSize));
+        const std::string& path =
+            fontPath_.empty() ? FontCache::defaultFontPath() : fontPath_;
+
+        TTF_Font* replacement = FontCache::acquire(path, fontSize);
 
         if (!replacement) {
-            std::cerr << "nyuGUI: could not open font '" << fontPath_
+            std::cerr << "nyuGUI: could not open font '" << path
                       << "': " << SDL_GetError() << '\n';
             return false;
         }
 
-        if (ownsFont_ && font) {
-            TTF_CloseFont(font);
-        }
-
+        releaseFont();
         font = replacement;
         ownsFont_ = true;
+        ++fontVersion_;
         return true;
     }
 
 protected:
+    void releaseTextTexture() const {
+        nyuDestroyTexture(textTexture_, textTextureGeneration_);
+        textTexture_ = nullptr;
+        cachedText_.clear();
+        cachedText_.shrink_to_fit();
+    }
+
+    SDL_Texture* getTextTexture(SDL_Renderer* renderer,
+                                const std::string& value,
+                                HexColor color,
+                                float& outW,
+                                float& outH) const {
+        if (!font || value.empty() || !renderer) {
+            releaseTextTexture();
+            return nullptr;
+        }
+
+        const bool valid =
+            textTexture_ &&
+            textTextureGeneration_ == nyuGpuGeneration() &&
+            cachedFont_ == font &&
+            cachedFontVersion_ == fontVersion_ &&
+            sameColor(cachedColor_, color) &&
+            cachedText_ == value;
+
+        if (valid) {
+            outW = cachedW_;
+            outH = cachedH_;
+            return textTexture_;
+        }
+
+        releaseTextTexture();
+
+        const SDL_Color sdlColor{color.r, color.g, color.b, color.a};
+        SDL_Surface* surface =
+            TTF_RenderText_Blended(font, value.c_str(), value.size(), sdlColor);
+
+        if (!surface) {
+            return nullptr;
+        }
+
+        textTexture_ = SDL_CreateTextureFromSurface(renderer, surface);
+        cachedW_ = static_cast<float>(surface->w);
+        cachedH_ = static_cast<float>(surface->h);
+        SDL_DestroySurface(surface);
+
+        if (!textTexture_) {
+            return nullptr;
+        }
+
+        textTextureGeneration_ = nyuGpuGeneration();
+        cachedText_ = value;
+        cachedColor_ = color;
+        cachedFont_ = font;
+        cachedFontVersion_ = fontVersion_;
+
+        outW = cachedW_;
+        outH = cachedH_;
+        return textTexture_;
+    }
+
     virtual HexColor getDrawBackgroundColor() const {
         return bgColor;
     }
@@ -673,8 +900,9 @@ public:
           textcolor(opts.textcolor),
           fontSize(opts.fontSize) {
         if (font) {
-            fontPath_.clear();
+            externalFont_ = true;
             ownsFont_ = false;
+            ++fontVersion_;
         } else {
             reloadFont();
         }
@@ -685,9 +913,8 @@ public:
     }
 
     ~TextLabel() override {
-        if (ownsFont_ && font) {
-            TTF_CloseFont(font);
-        }
+        releaseTextTexture();
+        releaseFont();
         font = nullptr;
     }
 
@@ -721,12 +948,16 @@ public:
             return *this;
         }
 
-        fontSize = value;
-        if (!fontPath_.empty()) {
-            reloadFont();
-        } else {
+        if (externalFont_) {
             std::cerr << "nyuGUI: setFontSize cannot resize an externally "
                          "provided TTF_Font; use setFontFile instead\n";
+            return *this;
+        }
+
+        const int oldSize = fontSize;
+        fontSize = value;
+        if (!reloadFont()) {
+            fontSize = oldSize;
         }
         return *this;
     }
@@ -737,23 +968,27 @@ public:
             return *this;
         }
 
-        std::string oldPath = fontPath_;
+        const std::string oldPath = fontPath_;
+        const bool oldExternal = externalFont_;
+
         fontPath_ = std::move(path);
+        externalFont_ = false;
 
         if (!reloadFont()) {
-            fontPath_ = std::move(oldPath);
+            fontPath_ = oldPath;
+            externalFont_ = oldExternal;
         }
         return *this;
     }
 
     TextLabel& setFont(TTF_Font* value) {
-        if (ownsFont_ && font) {
-            TTF_CloseFont(font);
-        }
+        releaseFont();
 
         font = value;
         ownsFont_ = false;
+        externalFont_ = true;
         fontPath_.clear();
+        ++fontVersion_;
         return *this;
     }
 
@@ -844,48 +1079,26 @@ public:
         const std::string drawText = getDrawText();
         const HexColor drawTextColor = getDrawTextColor();
 
-        if (font && !drawText.empty()) {
-            const SDL_Color color{
-                drawTextColor.r,
-                drawTextColor.g,
-                drawTextColor.b,
-                drawTextColor.a
-            };
+        float textW = 0.0f;
+        float textH = 0.0f;
+        SDL_Texture* texture =
+            getTextTexture(renderer, drawText, drawTextColor, textW, textH);
 
-            SDL_Surface* surface = TTF_RenderText_Blended(
-                font,
-                drawText.c_str(),
-                drawText.size(),
-                color
-            );
-
-            if (surface) {
-                SDL_Texture* texture =
-                    SDL_CreateTextureFromSurface(renderer, surface);
-
-                if (texture) {
-                    const float textW = static_cast<float>(surface->w);
-                    const float textH = static_cast<float>(surface->h);
-
-                    float textX = xPos;
-                    if (align == "center") {
-                        textX = xPos + (w - textW) / 2.0f;
-                    } else if (align == "right") {
-                        textX = xPos + w - textW;
-                    }
-
-                    const float textY = yPos + (h - textH) / 2.0f;
-                    const SDL_FRect destination{textX, textY, textW, textH};
-
-                    SDL_RenderTexture(renderer, texture, nullptr, &destination);
-                    SDL_DestroyTexture(texture);
-                }
-
-                SDL_DestroySurface(surface);
+        if (texture) {
+            float textX = xPos;
+            if (align == "center") {
+                textX = xPos + (w - textW) / 2.0f;
+            } else if (align == "right") {
+                textX = xPos + w - textW;
             }
+
+            const float textY = yPos + (h - textH) / 2.0f;
+            const SDL_FRect destination{textX, textY, textW, textH};
+
+            SDL_RenderTexture(renderer, texture, nullptr, &destination);
         }
 
-        for (const Widget* child : sortedChildren()) {
+        for (const Widget* child : orderedChildren()) {
             child->draw(renderer);
         }
     }
@@ -1134,12 +1347,17 @@ private:
         return position;
     }
 
-    static std::size_t countCharacters(const std::string& value) {
+    static std::size_t countCharacters(const std::string& value, std::size_t byteLimit) {
         std::size_t count = 0;
-        for (unsigned char c : value) {
-            if ((c & 0xC0) != 0x80) ++count;
+        const std::size_t end = std::min(byteLimit, value.size());
+        for (std::size_t i = 0; i < end; ++i) {
+            if ((static_cast<unsigned char>(value[i]) & 0xC0) != 0x80) ++count;
         }
         return count;
+    }
+
+    static std::size_t countCharacters(const std::string& value) {
+        return countCharacters(value, value.size());
     }
 
     void notifyChanged() {
@@ -1151,16 +1369,22 @@ private:
         lastCursorBlink_ = SDL_GetTicks();
     }
 
-    std::string displayString(const std::string& raw) const {
-        if (!password_) return raw;
-        return std::string(countCharacters(raw), '*');
+    int measureBytes(const char* data, std::size_t length) const {
+        if (!font || !data || length == 0) return 0;
+        int w = 0, h = 0;
+        TTF_GetStringSize(font, data, length, &w, &h);
+        return w;
     }
 
-    int measure(const std::string& value) const {
-        if (!font || value.empty()) return 0;
-        int w = 0, h = 0;
-        TTF_GetStringSize(font, value.c_str(), value.size(), &w, &h);
-        return w;
+    int prefixWidth(std::size_t bytePos) const {
+        bytePos = std::min(bytePos, text.size());
+
+        if (!password_) {
+            return measureBytes(text.c_str(), bytePos);
+        }
+
+        const std::string masked(countCharacters(text, bytePos), '*');
+        return measureBytes(masked.c_str(), masked.size());
     }
 
     void insertText(std::string input) {
@@ -1312,7 +1536,7 @@ public:
         std::size_t pos = 0;
         while (pos < text.size()) {
             pos = nextCharacter(text, pos);
-            const int w = measure(displayString(text.substr(0, pos)));
+            const int w = prefixWidth(pos);
             const int distance = std::abs(local - w);
             if (distance < bestDistance) {
                 bestDistance = distance;
@@ -1417,16 +1641,22 @@ public:
             const bool showPlaceholder =
                 text.empty() && !focused_ && !placeholder_.empty();
 
-            const std::string shown = showPlaceholder
-                ? placeholder_
-                : displayString(text);
+            std::string masked;
+            const std::string* shown = &text;
+            if (showPlaceholder) {
+                shown = &placeholder_;
+            } else if (password_) {
+                masked.assign(countCharacters(text), '*');
+                shown = &masked;
+            }
+
+            int cursorPx = 0;
 
             if (showPlaceholder) {
                 scrollX_ = 0;
             } else {
-                const int fullW = measure(shown);
-                const int cursorPx =
-                    measure(displayString(text.substr(0, cursorPosition_)));
+                const int fullW = measureBytes(shown->c_str(), shown->size());
+                cursorPx = prefixWidth(cursorPosition_);
 
                 const int maxScroll = std::max(0, fullW - innerW + 1);
                 scrollX_ = std::min(scrollX_, maxScroll);
@@ -1442,30 +1672,20 @@ public:
             };
             SDL_SetRenderClipRect(renderer, &clip);
 
-            if (!shown.empty()) {
-                const HexColor tc = showPlaceholder ? placeholderColor_ : textcolor;
-                const SDL_Color color{tc.r, tc.g, tc.b, tc.a};
+            float texW = 0.0f;
+            float texH = 0.0f;
+            const HexColor tc = showPlaceholder ? placeholderColor_ : textcolor;
+            SDL_Texture* texture = getTextTexture(renderer, *shown, tc, texW, texH);
 
-                SDL_Surface* surface =
-                    TTF_RenderText_Blended(font, shown.c_str(), shown.size(), color);
-
-                if (surface) {
-                    SDL_Texture* texture =
-                        SDL_CreateTextureFromSurface(renderer, surface);
-
-                    if (texture) {
-                        const SDL_FRect dest{
-                            static_cast<float>(real[0] + padding_ - scrollX_),
-                            static_cast<float>(real[1]) +
-                                (static_cast<float>(real[3]) - surface->h) / 2.0f,
-                            static_cast<float>(surface->w),
-                            static_cast<float>(surface->h)
-                        };
-                        SDL_RenderTexture(renderer, texture, nullptr, &dest);
-                        SDL_DestroyTexture(texture);
-                    }
-                    SDL_DestroySurface(surface);
-                }
+            if (texture) {
+                const SDL_FRect dest{
+                    static_cast<float>(real[0] + padding_ - scrollX_),
+                    static_cast<float>(real[1]) +
+                        (static_cast<float>(real[3]) - texH) / 2.0f,
+                    texW,
+                    texH
+                };
+                SDL_RenderTexture(renderer, texture, nullptr, &dest);
             }
 
             if (focused_) {
@@ -1476,9 +1696,6 @@ public:
                 }
 
                 if (cursorVisible_) {
-                    const int cursorPx =
-                        measure(displayString(text.substr(0, cursorPosition_)));
-
                     const float cx =
                         static_cast<float>(real[0] + padding_ + cursorPx - scrollX_);
                     const float cy =
@@ -1497,7 +1714,7 @@ public:
         SDL_SetRenderDrawColor(renderer, bc.r, bc.g, bc.b, bc.a);
         SDL_RenderRect(renderer, &box);
 
-        for (const Widget* child : sortedChildren()) {
+        for (const Widget* child : orderedChildren()) {
             child->draw(renderer);
         }
     }
@@ -1515,6 +1732,7 @@ class Root : public Widget {
 private:
     bool initialized_ = false;
     bool ttfInitialized_ = false;
+    bool vsyncEnabled_ = false;
     TextInput* focusedInput_ = nullptr;
     TextInput* hoveredInput_ = nullptr;
     TextButton* hoveredButton_ = nullptr;
@@ -1615,6 +1833,7 @@ public:
         }
 
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        vsyncEnabled_ = SDL_SetRenderVSync(renderer, 1);
         initialized_ = true;
     }
 
@@ -1630,6 +1849,7 @@ public:
         pressedButton_ = nullptr;
 
         if (renderer) {
+            ++nyuGpuGeneration();
             SDL_DestroyRenderer(renderer);
             renderer = nullptr;
         }
@@ -1804,6 +2024,11 @@ public:
                 }
             }
 
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+                SDL_Delay(50);
+                continue;
+            }
+
             SDL_SetRenderDrawColor(
                 renderer, bgColor.r, bgColor.g, bgColor.b, bgColor.a
             );
@@ -1811,6 +2036,10 @@ public:
 
             draw(renderer);
             SDL_RenderPresent(renderer);
+
+            if (!vsyncEnabled_) {
+                SDL_Delay(8);
+            }
         }
 
         setFocus(nullptr);
