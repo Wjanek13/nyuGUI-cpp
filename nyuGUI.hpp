@@ -892,7 +892,6 @@ public:
 };
 
 class TextButton : public TextLabel {
-private:
     HexColor normalColor_ = fromHexRGB(0x0078D7);
     HexColor hoverColor_ = fromHexRGB(0x008CF0);
     HexColor pressedColor_ = fromHexRGB(0x005AAA);
@@ -910,7 +909,9 @@ protected:
     }
 
 public:
-    TextButton() = default;
+    TextButton() {
+        TextLabel::setBackgroundColor(normalColor_);
+    }
 
     TextButton& setOnClick(std::function<void()> callback) {
         onClick_ = std::move(callback);
@@ -923,14 +924,14 @@ public:
         }
     }
 
-    TextButton& setNormalColor(HexColor color) {
+    TextButton& setBackgroundColor(HexColor color) {
         normalColor_ = color;
+        TextLabel::setBackgroundColor(color);
         return *this;
     }
 
-    TextButton& setNormalColor(uint32_t rgb, Uint8 alpha = 255) {
-        normalColor_ = fromHexRGB(rgb, alpha);
-        return *this;
+    TextButton& setBackgroundColor(uint32_t rgb, Uint8 alpha = 255) {
+        return setBackgroundColor(fromHexRGB(rgb, alpha));
     }
 
     TextButton& setHoverColor(HexColor color) {
@@ -1030,16 +1031,6 @@ public:
 
     TextButton& setSize(Dim newWidth, Dim newHeight) {
         TextLabel::setSize(newWidth, newHeight);
-        return *this;
-    }
-
-    TextButton& setBackgroundColor(HexColor color) {
-        TextLabel::setBackgroundColor(color);
-        return *this;
-    }
-
-    TextButton& setBackgroundColor(uint32_t rgb, Uint8 alpha = 255) {
-        TextLabel::setBackgroundColor(rgb, alpha);
         return *this;
     }
 

@@ -28,13 +28,13 @@ int main() {
     .setParent(&app);
 
     TextButton button;
-    title.setSize(Dim{0.5f, 0}, Dim{0.1f})
+    button.setSize(Dim{0.5f, 0}, Dim{0.1f})
     .setPosition(Dim{0.45f, 0}, Dim{0.5f, 0})
     .setZIndex(2)
     .setText("Click Me!")
     .setFontSize(35)
     .setFontFile("/usr/share/fonts/TTF/Iosevka-Thin.ttc")
-    .setBackgroundColor(fromHexRGB(0xFF00FF))
+    .setBackgroundColor(fromHexRGB(0xFFFFFF))
     .setVisible(true)
     .setParent(&app);
 
