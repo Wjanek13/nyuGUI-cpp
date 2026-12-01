@@ -3,13 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,6 +57,66 @@ struct Dim {
     float scale = 0.0f;
     int offset = 0;
 };
+
+class ClipScope {
+    SDL_Renderer* renderer_;
+    bool hadClip_;
+    SDL_Rect previous_{};
+
+public:
+    ClipScope(SDL_Renderer* renderer, const SDL_Rect& rect)
+        : renderer_(renderer), hadClip_(false) {
+        if (!renderer_) return;
+
+        hadClip_ = SDL_RenderClipEnabled(renderer_);
+        SDL_Rect applied = rect;
+
+        if (hadClip_) {
+            SDL_GetRenderClipRect(renderer_, &previous_);
+            if (!SDL_GetRectIntersection(&rect, &previous_, &applied)) {
+                applied = SDL_Rect{0, 0, 0, 0};
+            }
+        }
+        SDL_SetRenderClipRect(renderer_, &applied);
+    }
+
+    ~ClipScope() {
+        if (!renderer_) return;
+        SDL_SetRenderClipRect(renderer_, hadClip_ ? &previous_ : nullptr);
+    }
+
+    ClipScope(const ClipScope&) = delete;
+    ClipScope& operator=(const ClipScope&) = delete;
+};
+
+inline void nyuFillCircle(SDL_Renderer* renderer, float cx, float cy, float radius) {
+    if (radius <= 0.0f) return;
+    for (float dy = -radius; dy <= radius; dy += 1.0f) {
+        const float half = std::sqrt(std::max(0.0f, radius * radius - dy * dy));
+        const SDL_FRect row{cx - half, cy + dy, half * 2.0f, 1.0f};
+        SDL_RenderFillRect(renderer, &row);
+    }
+}
+
+inline bool nyuPointInRect(const SDL_FRect& r, float px, float py) {
+    return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
+}
+
+#define NYU_WIDGET_CHAIN(Self, Base)                                              \
+    Self& setParent(Widget* v) { Base::setParent(v); return *this; }              \
+    Self& setX(Dim v) { Base::setX(v); return *this; }                            \
+    Self& setY(Dim v) { Base::setY(v); return *this; }                            \
+    Self& setWidth(Dim v) { Base::setWidth(v); return *this; }                    \
+    Self& setHeight(Dim v) { Base::setHeight(v); return *this; }                  \
+    Self& setPosition(Dim nx, Dim ny) { Base::setPosition(nx, ny); return *this; }\
+    Self& setSize(Dim nw, Dim nh) { Base::setSize(nw, nh); return *this; }        \
+    Self& setBackgroundColor(HexColor c) { Base::setBackgroundColor(c); return *this; } \
+    Self& setBackgroundColor(uint32_t rgb, Uint8 a = 255) {                       \
+        Base::setBackgroundColor(rgb, a); return *this; }                         \
+    Self& setZIndex(int v) { Base::setZIndex(v); return *this; }                  \
+    Self& setVisible(bool v) { Base::setVisible(v); return *this; }               \
+    Self& bringToFront() { Base::bringToFront(); return *this; }                  \
+    Self& sendToBack() { Base::sendToBack(); return *this; }
 
 inline std::uint64_t& nyuGpuGeneration() {
     static std::uint64_t generation = 1;
@@ -451,7 +514,7 @@ public:
         return orderedChildren();
     }
 
-    bool containsPoint(int px, int py) const {
+    virtual bool containsPoint(int px, int py) const {
         if (!visible) {
             return false;
         }
@@ -461,7 +524,7 @@ public:
                py >= r[1] && py < r[1] + r[3];
     }
 
-    Widget* hitTest(int px, int py) {
+    virtual Widget* hitTest(int px, int py) {
         if (!visible) {
             return nullptr;
         }
@@ -1677,7 +1740,7 @@ public:
                 real[0] + padding_, real[1],
                 innerW + 1, real[3]
             };
-            SDL_SetRenderClipRect(renderer, &clip);
+            ClipScope clipScope(renderer, clip);
 
             float texW = 0.0f;
             float texH = 0.0f;
@@ -1713,8 +1776,6 @@ public:
                     SDL_RenderLine(renderer, cx, cy, cx, cy + static_cast<float>(lineH));
                 }
             }
-
-            SDL_SetRenderClipRect(renderer, nullptr);
         }
 
         const HexColor bc = focused_ ? focusedBorderColor_ : borderColor_;
@@ -1724,6 +1785,638 @@ public:
         for (const Widget* child : orderedChildren()) {
             child->draw(renderer);
         }
+    }
+};
+
+enum class SliderAxis {
+    Horizontal,
+    Vertical
+};
+
+struct SliderConfig {
+    Widget* parent = nullptr;
+    Dim x{};
+    Dim y{};
+    Dim width{};
+    Dim height{};
+    HexColor bgColor{0, 0, 0, 0};
+    int zIndex = 0;
+    bool visible = true;
+
+    float minVal = 0.0f;
+    float maxVal = 100.0f;
+    float initialVal = 0.0f;
+    float step = 0.0f;
+    SliderAxis axis = SliderAxis::Horizontal;
+
+    int trackHeight = 6;
+    int thumbRadius = 10;
+
+    HexColor trackColor = fromHexRGB(0x3C3C3C);
+    HexColor fillColor = fromHexRGB(0x0078D7);
+    HexColor thumbColor = fromHexRGB(0xC8C8C8);
+    HexColor thumbHoverColor = fromHexRGB(0xE6E6E6);
+    HexColor thumbActiveColor = fromHexRGB(0xFFFFFF);
+
+    std::function<void(float)> onChange;
+};
+
+class Slider : public Widget {
+private:
+    float minVal_;
+    float maxVal_;
+    float value_;
+    float step_;
+    SliderAxis axis_;
+
+    int trackHeight_;
+    int thumbRadius_;
+
+    HexColor trackColor_;
+    HexColor fillColor_;
+    HexColor thumbColor_;
+    HexColor thumbHoverColor_;
+    HexColor thumbActiveColor_;
+
+    bool hovered_ = false;
+    bool dragging_ = false;
+    float dragOffset_ = 0.0f;
+
+    std::function<void(float)> onChange_;
+
+    struct Geometry {
+        float start;
+        float end;
+        float cross;
+    };
+
+    float normalized() const {
+        const float range = maxVal_ - minVal_;
+        if (range <= 0.0f) return 0.0f;
+        return std::clamp((value_ - minVal_) / range, 0.0f, 1.0f);
+    }
+
+    Geometry geometry() const {
+        const auto r = get_real_size();
+        const float radius = static_cast<float>(thumbRadius_);
+
+        if (axis_ == SliderAxis::Horizontal) {
+            return {
+                static_cast<float>(r[0]) + radius,
+                static_cast<float>(r[0] + r[2]) - radius,
+                static_cast<float>(r[1]) + static_cast<float>(r[3]) / 2.0f
+            };
+        }
+
+        return {
+            static_cast<float>(r[1] + r[3]) - radius,
+            static_cast<float>(r[1]) + radius,
+            static_cast<float>(r[0]) + static_cast<float>(r[2]) / 2.0f
+        };
+    }
+
+    float thumbAxisPosition(const Geometry& g) const {
+        return g.start + (g.end - g.start) * normalized();
+    }
+
+    float axisCoordinate(float px, float py) const {
+        return axis_ == SliderAxis::Horizontal ? px : py;
+    }
+
+    bool overThumb(float px, float py) const {
+        const Geometry g = geometry();
+        const float along = thumbAxisPosition(g);
+        const float cx = axis_ == SliderAxis::Horizontal ? along : g.cross;
+        const float cy = axis_ == SliderAxis::Horizontal ? g.cross : along;
+        const float dx = px - cx;
+        const float dy = py - cy;
+        const float r = static_cast<float>(thumbRadius_);
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    float snap(float v) const {
+        v = std::clamp(v, minVal_, maxVal_);
+        if (step_ > 0.0f) {
+            v = minVal_ + std::round((v - minVal_) / step_) * step_;
+            v = std::clamp(v, minVal_, maxVal_);
+        }
+        return v;
+    }
+
+    void applyValue(float v) {
+        v = snap(v);
+        if (v == value_) return;
+        value_ = v;
+        if (onChange_) onChange_(value_);
+    }
+
+    void applyFromAxisPosition(float axisPos) {
+        const Geometry g = geometry();
+        const float length = g.end - g.start;
+        float t = 0.0f;
+        if (length != 0.0f) {
+            t = std::clamp((axisPos - g.start) / length, 0.0f, 1.0f);
+        }
+        applyValue(minVal_ + t * (maxVal_ - minVal_));
+    }
+
+public:
+    explicit Slider(const SliderConfig& opts = {})
+        : Widget(WidgetConfig{
+              .parent = opts.parent,
+              .x = opts.x,
+              .y = opts.y,
+              .width = opts.width,
+              .height = opts.height,
+              .bgColor = opts.bgColor,
+              .zIndex = opts.zIndex,
+              .visible = opts.visible
+          }),
+          minVal_(opts.minVal),
+          maxVal_(opts.maxVal),
+          value_(opts.initialVal),
+          step_(std::max(0.0f, opts.step)),
+          axis_(opts.axis),
+          trackHeight_(std::max(1, opts.trackHeight)),
+          thumbRadius_(std::max(1, opts.thumbRadius)),
+          trackColor_(opts.trackColor),
+          fillColor_(opts.fillColor),
+          thumbColor_(opts.thumbColor),
+          thumbHoverColor_(opts.thumbHoverColor),
+          thumbActiveColor_(opts.thumbActiveColor),
+          onChange_(opts.onChange) {
+        if (maxVal_ < minVal_) std::swap(minVal_, maxVal_);
+        value_ = snap(value_);
+    }
+
+    ~Slider() override = default;
+
+    float getValue() const { return value_; }
+    float getMin() const { return minVal_; }
+    float getMax() const { return maxVal_; }
+
+    Slider& setValue(float v) {
+        applyValue(v);
+        return *this;
+    }
+
+    Slider& setRange(float minValue, float maxValue) {
+        if (maxValue < minValue) std::swap(minValue, maxValue);
+        minVal_ = minValue;
+        maxVal_ = maxValue;
+        applyValue(value_);
+        return *this;
+    }
+
+    Slider& setStep(float value) {
+        step_ = std::max(0.0f, value);
+        applyValue(value_);
+        return *this;
+    }
+
+    Slider& setOnChange(std::function<void(float)> cb) {
+        onChange_ = std::move(cb);
+        return *this;
+    }
+
+    Slider& setAxis(SliderAxis axis) { axis_ = axis; return *this; }
+
+    Slider& setAxis(const std::string& axis) {
+        if (axis == "horizontal") axis_ = SliderAxis::Horizontal;
+        else if (axis == "vertical") axis_ = SliderAxis::Vertical;
+        else std::cerr << "nyuGUI: axis must be horizontal or vertical\n";
+        return *this;
+    }
+
+    Slider& setTrackHeight(int v) { trackHeight_ = std::max(1, v); return *this; }
+    Slider& setThumbRadius(int v) { thumbRadius_ = std::max(1, v); return *this; }
+    Slider& setTrackColor(HexColor c) { trackColor_ = c; return *this; }
+    Slider& setFillColor(HexColor c) { fillColor_ = c; return *this; }
+    Slider& setThumbColor(HexColor c) { thumbColor_ = c; return *this; }
+    Slider& setThumbHoverColor(HexColor c) { thumbHoverColor_ = c; return *this; }
+    Slider& setThumbActiveColor(HexColor c) { thumbActiveColor_ = c; return *this; }
+
+    NYU_WIDGET_CHAIN(Slider, Widget)
+
+    bool isDragging() const { return dragging_; }
+
+    Slider& setHovered(bool value) {
+        hovered_ = value;
+        return *this;
+    }
+
+    void updateHover(float px, float py) {
+        hovered_ = overThumb(px, py);
+    }
+
+    bool handleMouseDown(float px, float py) {
+        if (!visible) return false;
+
+        const Geometry g = geometry();
+        const float pos = axisCoordinate(px, py);
+
+        if (overThumb(px, py)) {
+            dragOffset_ = thumbAxisPosition(g) - pos;
+        } else {
+            dragOffset_ = 0.0f;
+        }
+
+        dragging_ = true;
+        applyFromAxisPosition(pos + dragOffset_);
+        return true;
+    }
+
+    void handleMouseDrag(float px, float py) {
+        if (!dragging_) return;
+        applyFromAxisPosition(axisCoordinate(px, py) + dragOffset_);
+    }
+
+    void handleMouseUp() {
+        dragging_ = false;
+        dragOffset_ = 0.0f;
+    }
+
+    void draw(SDL_Renderer* renderer) const override {
+        if (!renderer || !visible) return;
+
+        const auto real = get_real_size();
+        const SDL_FRect box{
+            static_cast<float>(real[0]), static_cast<float>(real[1]),
+            static_cast<float>(real[2]), static_cast<float>(real[3])
+        };
+
+        SDL_SetRenderDrawColor(renderer, bgColor.r, bgColor.g, bgColor.b, bgColor.a);
+        SDL_RenderFillRect(renderer, &box);
+
+        const Geometry g = geometry();
+        const float along = thumbAxisPosition(g);
+        const float th = static_cast<float>(trackHeight_);
+
+        SDL_FRect track{};
+        SDL_FRect fill{};
+        float cx, cy;
+
+        if (axis_ == SliderAxis::Horizontal) {
+            track = {g.start, g.cross - th / 2.0f, g.end - g.start, th};
+            fill  = {g.start, g.cross - th / 2.0f, along - g.start, th};
+            cx = along;
+            cy = g.cross;
+        } else {
+            track = {g.cross - th / 2.0f, g.end, th, g.start - g.end};
+            fill  = {g.cross - th / 2.0f, along, th, g.start - along};
+            cx = g.cross;
+            cy = along;
+        }
+
+        SDL_SetRenderDrawColor(renderer, trackColor_.r, trackColor_.g, trackColor_.b, trackColor_.a);
+        SDL_RenderFillRect(renderer, &track);
+
+        SDL_SetRenderDrawColor(renderer, fillColor_.r, fillColor_.g, fillColor_.b, fillColor_.a);
+        SDL_RenderFillRect(renderer, &fill);
+
+        const HexColor& tc = dragging_ ? thumbActiveColor_
+                           : hovered_  ? thumbHoverColor_
+                                       : thumbColor_;
+        SDL_SetRenderDrawColor(renderer, tc.r, tc.g, tc.b, tc.a);
+        nyuFillCircle(renderer, cx, cy, static_cast<float>(thumbRadius_));
+
+        for (const Widget* child : orderedChildren()) {
+            child->draw(renderer);
+        }
+    }
+};
+
+struct ScrollingFrameConfig {
+    Widget* parent = nullptr;
+    Dim x{};
+    Dim y{};
+    Dim width{};
+    Dim height{};
+    HexColor bgColor{};
+    int zIndex = 0;
+    bool visible = true;
+
+    std::optional<Dim> canvasWidth;
+    std::optional<Dim> canvasHeight;
+
+    int scrollSpeed = 25;
+    bool showVerticalScrollbar = true;
+    bool showHorizontalScrollbar = false;
+    int scrollbarThickness = 10;
+
+    HexColor scrollbarTrackColor = fromHexRGB(0x141414);
+    HexColor scrollbarThumbColor = fromHexRGB(0x505050);
+    HexColor scrollbarHoverColor = fromHexRGB(0x787878);
+    HexColor scrollbarActiveColor = fromHexRGB(0x0078D7);
+};
+
+class ScrollingFrame : public Widget {
+private:
+    enum class Part { None, VThumb, HThumb };
+
+    static constexpr float kMinThumb = 20.0f;
+
+    std::optional<Dim> canvasWidth_;
+    std::optional<Dim> canvasHeight_;
+
+    int scrollSpeed_;
+    bool showV_;
+    bool showH_;
+    int thickness_;
+
+    HexColor trackColor_;
+    HexColor thumbColor_;
+    HexColor hoverColor_;
+    HexColor activeColor_;
+
+    mutable int scrollX_ = 0;
+    mutable int scrollY_ = 0;
+
+    Part hoverPart_ = Part::None;
+    Part dragPart_ = Part::None;
+    float dragGrab_ = 0.0f;
+
+    struct Layout {
+        std::array<int, 4> vp;
+        int cw, ch;
+        int maxX, maxY;
+    };
+
+    struct Bars {
+        bool v = false;
+        bool h = false;
+        SDL_FRect vTrack{}, vThumb{}, hTrack{}, hThumb{};
+    };
+
+    Layout layout() const {
+        Layout L{};
+        L.vp = Widget::get_real_size();
+
+        L.cw = canvasWidth_
+            ? static_cast<int>(L.vp[2] * canvasWidth_->scale) + canvasWidth_->offset
+            : L.vp[2];
+        L.ch = canvasHeight_
+            ? static_cast<int>(L.vp[3] * canvasHeight_->scale) + canvasHeight_->offset
+            : L.vp[3];
+
+        L.cw = std::max(L.cw, 0);
+        L.ch = std::max(L.ch, 0);
+        L.maxX = std::max(0, L.cw - L.vp[2]);
+        L.maxY = std::max(0, L.ch - L.vp[3]);
+
+        scrollX_ = std::clamp(scrollX_, 0, L.maxX);
+        scrollY_ = std::clamp(scrollY_, 0, L.maxY);
+        return L;
+    }
+
+    Bars bars(const Layout& L) const {
+        Bars b;
+        const float t = static_cast<float>(thickness_);
+        const float vx = static_cast<float>(L.vp[0]);
+        const float vy = static_cast<float>(L.vp[1]);
+        const float vw = static_cast<float>(L.vp[2]);
+        const float vh = static_cast<float>(L.vp[3]);
+
+        b.v = showV_ && L.maxY > 0 && thickness_ > 0;
+        b.h = showH_ && L.maxX > 0 && thickness_ > 0;
+
+        if (b.v) {
+            const float len = std::max(0.0f, vh - (b.h ? t : 0.0f));
+            b.vTrack = {vx + vw - t, vy, t, len};
+            const float thumbLen = std::clamp(
+                len * vh / static_cast<float>(L.ch), std::min(kMinThumb, len), len);
+            const float travel = len - thumbLen;
+            const float pos = travel * static_cast<float>(scrollY_) / static_cast<float>(L.maxY);
+            b.vThumb = {b.vTrack.x, b.vTrack.y + pos, t, thumbLen};
+        }
+
+        if (b.h) {
+            const float len = std::max(0.0f, vw - (b.v ? t : 0.0f));
+            b.hTrack = {vx, vy + vh - t, len, t};
+            const float thumbLen = std::clamp(
+                len * vw / static_cast<float>(L.cw), std::min(kMinThumb, len), len);
+            const float travel = len - thumbLen;
+            const float pos = travel * static_cast<float>(scrollX_) / static_cast<float>(L.maxX);
+            b.hThumb = {b.hTrack.x + pos, b.hTrack.y, thumbLen, t};
+        }
+
+        return b;
+    }
+
+    void dragTo(const Layout& L, const Bars& b, float px, float py) {
+        if (dragPart_ == Part::VThumb && b.v) {
+            const float travel = b.vTrack.h - b.vThumb.h;
+            if (travel > 0.0f) {
+                const float pos = py - b.vTrack.y - dragGrab_;
+                scrollY_ = static_cast<int>(
+                    std::round(std::clamp(pos / travel, 0.0f, 1.0f) * static_cast<float>(L.maxY)));
+            }
+        } else if (dragPart_ == Part::HThumb && b.h) {
+            const float travel = b.hTrack.w - b.hThumb.w;
+            if (travel > 0.0f) {
+                const float pos = px - b.hTrack.x - dragGrab_;
+                scrollX_ = static_cast<int>(
+                    std::round(std::clamp(pos / travel, 0.0f, 1.0f) * static_cast<float>(L.maxX)));
+            }
+        }
+    }
+
+    void drawBar(SDL_Renderer* renderer, const SDL_FRect& track,
+                 const SDL_FRect& thumb, Part part) const {
+        SDL_SetRenderDrawColor(renderer, trackColor_.r, trackColor_.g, trackColor_.b, trackColor_.a);
+        SDL_RenderFillRect(renderer, &track);
+
+        const HexColor& c = dragPart_ == part  ? activeColor_
+                          : hoverPart_ == part ? hoverColor_
+                                               : thumbColor_;
+        SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+        SDL_RenderFillRect(renderer, &thumb);
+    }
+
+public:
+    explicit ScrollingFrame(const ScrollingFrameConfig& opts = {})
+        : Widget(WidgetConfig{
+              .parent = opts.parent,
+              .x = opts.x,
+              .y = opts.y,
+              .width = opts.width,
+              .height = opts.height,
+              .bgColor = opts.bgColor,
+              .zIndex = opts.zIndex,
+              .visible = opts.visible
+          }),
+          canvasWidth_(opts.canvasWidth),
+          canvasHeight_(opts.canvasHeight),
+          scrollSpeed_(opts.scrollSpeed),
+          showV_(opts.showVerticalScrollbar),
+          showH_(opts.showHorizontalScrollbar),
+          thickness_(std::max(0, opts.scrollbarThickness)),
+          trackColor_(opts.scrollbarTrackColor),
+          thumbColor_(opts.scrollbarThumbColor),
+          hoverColor_(opts.scrollbarHoverColor),
+          activeColor_(opts.scrollbarActiveColor) {}
+
+    ~ScrollingFrame() override = default;
+
+    std::array<int, 4> get_real_size() const override {
+        const Layout L = layout();
+        return {L.vp[0] - scrollX_, L.vp[1] - scrollY_, L.cw, L.ch};
+    }
+
+    std::array<int, 4> viewportRect() const { return Widget::get_real_size(); }
+
+    int getScrollX() const { layout(); return scrollX_; }
+    int getScrollY() const { layout(); return scrollY_; }
+
+    ScrollingFrame& setScroll(int sx, int sy) {
+        scrollX_ = sx;
+        scrollY_ = sy;
+        layout();
+        return *this;
+    }
+
+    ScrollingFrame& scrollBy(int dx, int dy) {
+        return setScroll(scrollX_ + dx, scrollY_ + dy);
+    }
+
+    ScrollingFrame& scrollToTop() { return setScroll(scrollX_, 0); }
+    ScrollingFrame& scrollToBottom() { return setScroll(scrollX_, std::numeric_limits<int>::max()); }
+
+    ScrollingFrame& setCanvasWidth(Dim v) { canvasWidth_ = v; return *this; }
+    ScrollingFrame& setCanvasHeight(Dim v) { canvasHeight_ = v; return *this; }
+    ScrollingFrame& setCanvasSize(Dim w, Dim h) { canvasWidth_ = w; canvasHeight_ = h; return *this; }
+    ScrollingFrame& setScrollSpeed(int v) { scrollSpeed_ = std::max(1, v); return *this; }
+    ScrollingFrame& setShowVerticalScrollbar(bool v) { showV_ = v; return *this; }
+    ScrollingFrame& setShowHorizontalScrollbar(bool v) { showH_ = v; return *this; }
+    ScrollingFrame& setScrollbarThickness(int v) { thickness_ = std::max(0, v); return *this; }
+    ScrollingFrame& setScrollbarTrackColor(HexColor c) { trackColor_ = c; return *this; }
+    ScrollingFrame& setScrollbarThumbColor(HexColor c) { thumbColor_ = c; return *this; }
+    ScrollingFrame& setScrollbarHoverColor(HexColor c) { hoverColor_ = c; return *this; }
+    ScrollingFrame& setScrollbarActiveColor(HexColor c) { activeColor_ = c; return *this; }
+
+    NYU_WIDGET_CHAIN(ScrollingFrame, Widget)
+
+    bool containsPoint(int px, int py) const override {
+        if (!visible) return false;
+        const auto r = viewportRect();
+        return px >= r[0] && px < r[0] + r[2] &&
+               py >= r[1] && py < r[1] + r[3];
+    }
+
+    Widget* hitTest(int px, int py) override {
+        if (!containsPoint(px, py)) return nullptr;
+
+        const Layout L = layout();
+        const Bars b = bars(L);
+        const float fx = static_cast<float>(px);
+        const float fy = static_cast<float>(py);
+        if ((b.v && nyuPointInRect(b.vTrack, fx, fy)) ||
+            (b.h && nyuPointInRect(b.hTrack, fx, fy))) {
+            return this;
+        }
+
+        const auto& ordered = orderedChildren();
+        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+            if (Widget* hit = (*it)->hitTest(px, py)) {
+                return hit;
+            }
+        }
+        return this;
+    }
+
+    bool isDraggingScrollbar() const { return dragPart_ != Part::None; }
+
+    void clearHover() { hoverPart_ = Part::None; }
+
+    void updateHover(float px, float py) {
+        const Layout L = layout();
+        const Bars b = bars(L);
+        if (b.v && nyuPointInRect(b.vThumb, px, py)) hoverPart_ = Part::VThumb;
+        else if (b.h && nyuPointInRect(b.hThumb, px, py)) hoverPart_ = Part::HThumb;
+        else hoverPart_ = Part::None;
+    }
+
+    bool handleMouseDown(float px, float py) {
+        if (!visible) return false;
+
+        const Layout L = layout();
+        const Bars b = bars(L);
+
+        if (b.v && nyuPointInRect(b.vThumb, px, py)) {
+            dragPart_ = Part::VThumb;
+            dragGrab_ = py - b.vThumb.y;
+            return true;
+        }
+        if (b.v && nyuPointInRect(b.vTrack, px, py)) {
+            dragPart_ = Part::VThumb;
+            dragGrab_ = b.vThumb.h / 2.0f;
+            dragTo(L, b, px, py);
+            return true;
+        }
+        if (b.h && nyuPointInRect(b.hThumb, px, py)) {
+            dragPart_ = Part::HThumb;
+            dragGrab_ = px - b.hThumb.x;
+            return true;
+        }
+        if (b.h && nyuPointInRect(b.hTrack, px, py)) {
+            dragPart_ = Part::HThumb;
+            dragGrab_ = b.hThumb.w / 2.0f;
+            dragTo(L, b, px, py);
+            return true;
+        }
+        return false;
+    }
+
+    void handleMouseDrag(float px, float py) {
+        if (dragPart_ == Part::None) return;
+        const Layout L = layout();
+        const Bars b = bars(L);
+        dragTo(L, b, px, py);
+    }
+
+    void handleMouseUp() { dragPart_ = Part::None; }
+
+    bool handleWheel(float dx, float dy, bool shift = false) {
+        if (!visible) return false;
+        if (shift && dx == 0.0f) {
+            dx = -dy;
+            dy = 0.0f;
+        }
+
+        const Layout L = layout();
+        const int oldX = scrollX_;
+        const int oldY = scrollY_;
+
+        scrollY_ = std::clamp(
+            scrollY_ - static_cast<int>(std::round(dy * scrollSpeed_)), 0, L.maxY);
+        scrollX_ = std::clamp(
+            scrollX_ + static_cast<int>(std::round(dx * scrollSpeed_)), 0, L.maxX);
+
+        return scrollX_ != oldX || scrollY_ != oldY;
+    }
+
+    void draw(SDL_Renderer* renderer) const override {
+        if (!renderer || !visible) return;
+
+        const Layout L = layout();
+        const SDL_FRect box{
+            static_cast<float>(L.vp[0]), static_cast<float>(L.vp[1]),
+            static_cast<float>(L.vp[2]), static_cast<float>(L.vp[3])
+        };
+
+        SDL_SetRenderDrawColor(renderer, bgColor.r, bgColor.g, bgColor.b, bgColor.a);
+        SDL_RenderFillRect(renderer, &box);
+
+        {
+            ClipScope clip(renderer, SDL_Rect{L.vp[0], L.vp[1], L.vp[2], L.vp[3]});
+            for (const Widget* child : orderedChildren()) {
+                child->draw(renderer);
+            }
+        }
+
+        const Bars b = bars(L);
+        if (b.v) drawBar(renderer, b.vTrack, b.vThumb, Part::VThumb);
+        if (b.h) drawBar(renderer, b.hTrack, b.hThumb, Part::HThumb);
     }
 };
 
@@ -1744,6 +2437,19 @@ private:
     TextInput* hoveredInput_ = nullptr;
     TextButton* hoveredButton_ = nullptr;
     TextButton* pressedButton_ = nullptr;
+    Slider* hoveredSlider_ = nullptr;
+    Slider* draggedSlider_ = nullptr;
+    ScrollingFrame* hoveredFrame_ = nullptr;
+    ScrollingFrame* draggedFrame_ = nullptr;
+
+    template <typename T>
+    static T* findAncestor(Widget* widget) {
+        while (widget) {
+            if (auto* t = dynamic_cast<T*>(widget)) return t;
+            widget = widget->parent;
+        }
+        return nullptr;
+    }
 
     TextInput* findInput(Widget* widget) const {
         while (widget) {
@@ -1854,6 +2560,10 @@ public:
         hoveredInput_ = nullptr;
         hoveredButton_ = nullptr;
         pressedButton_ = nullptr;
+        hoveredSlider_ = nullptr;
+        draggedSlider_ = nullptr;
+        hoveredFrame_ = nullptr;
+        draggedFrame_ = nullptr;
 
         if (renderer) {
             ++nyuGpuGeneration();
@@ -1988,6 +2698,26 @@ public:
                             hoveredButton_->setHovered(true);
                         }
                     }
+
+                    const float mx = event.motion.x;
+                    const float my = event.motion.y;
+
+                    if (draggedSlider_) draggedSlider_->handleMouseDrag(mx, my);
+                    if (draggedFrame_) draggedFrame_->handleMouseDrag(mx, my);
+
+                    Slider* slider = findAncestor<Slider>(hit);
+                    if (hoveredSlider_ && hoveredSlider_ != slider) {
+                        hoveredSlider_->setHovered(false);
+                    }
+                    hoveredSlider_ = slider;
+                    if (hoveredSlider_) hoveredSlider_->updateHover(mx, my);
+
+                    ScrollingFrame* frame = findAncestor<ScrollingFrame>(hit);
+                    if (hoveredFrame_ && hoveredFrame_ != frame) {
+                        hoveredFrame_->clearHover();
+                    }
+                    hoveredFrame_ = frame;
+                    if (hoveredFrame_) hoveredFrame_->updateHover(mx, my);
                 }
 
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
@@ -2009,6 +2739,18 @@ public:
                         pressedButton_->setPressed(true);
                         pressedButton_->bringToFront();
                     }
+
+                    if (Slider* slider = findAncestor<Slider>(hit)) {
+                        if (slider->handleMouseDown(event.button.x, event.button.y)) {
+                            draggedSlider_ = slider;
+                        }
+                    }
+
+                    if (ScrollingFrame* frame = findAncestor<ScrollingFrame>(hit)) {
+                        if (frame->handleMouseDown(event.button.x, event.button.y)) {
+                            draggedFrame_ = frame;
+                        }
+                    }
                 }
 
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
@@ -2027,6 +2769,32 @@ public:
 
                         if (originallyPressed == releasedButton) {
                             originallyPressed->click();
+                        }
+                    }
+
+                    if (draggedSlider_) {
+                        draggedSlider_->handleMouseUp();
+                        draggedSlider_ = nullptr;
+                    }
+
+                    if (draggedFrame_) {
+                        draggedFrame_->handleMouseUp();
+                        draggedFrame_ = nullptr;
+                    }
+                }
+
+                if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+                    Widget* hit = hitTest(
+                        static_cast<int>(event.wheel.mouse_x),
+                        static_cast<int>(event.wheel.mouse_y)
+                    );
+                    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+
+                    for (Widget* w = hit; w; w = w->parent) {
+                        if (auto* frame = dynamic_cast<ScrollingFrame*>(w)) {
+                            if (frame->handleWheel(event.wheel.x, event.wheel.y, shift)) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -2065,6 +2833,26 @@ public:
         if (pressedButton_) {
             pressedButton_->setPressed(false);
             pressedButton_ = nullptr;
+        }
+
+        if (draggedSlider_) {
+            draggedSlider_->handleMouseUp();
+            draggedSlider_ = nullptr;
+        }
+
+        if (draggedFrame_) {
+            draggedFrame_->handleMouseUp();
+            draggedFrame_ = nullptr;
+        }
+
+        if (hoveredSlider_) {
+            hoveredSlider_->setHovered(false);
+            hoveredSlider_ = nullptr;
+        }
+
+        if (hoveredFrame_) {
+            hoveredFrame_->clearHover();
+            hoveredFrame_ = nullptr;
         }
     }
 };
