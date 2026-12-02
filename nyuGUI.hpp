@@ -1175,6 +1175,14 @@ public:
 };
 
 class TextButton : public TextLabel {
+protected:
+    HexColor getDrawBackgroundColor() const override {
+        if (pressed_) return pressedColor_;
+        if (hovered_) return hoverColor_;
+        return normalColor_;
+    }
+
+public:
     HexColor normalColor_ = fromHexRGB(0x000000);
     HexColor hoverColor_ = fromHexRGB(0x666666);
     HexColor pressedColor_ = fromHexRGB(0xFFFFFF);
@@ -1184,14 +1192,6 @@ class TextButton : public TextLabel {
 
     std::function<void()> onClick_;
 
-protected:
-    HexColor getDrawBackgroundColor() const override {
-        if (pressed_) return pressedColor_;
-        if (hovered_) return hoverColor_;
-        return normalColor_;
-    }
-
-public:
     TextButton() {
         TextLabel::setBackgroundColor(normalColor_);
     }
