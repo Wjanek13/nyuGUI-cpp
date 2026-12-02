@@ -2737,7 +2737,6 @@ public:
 
                     if (pressedButton_) {
                         pressedButton_->setPressed(true);
-                        pressedButton_->bringToFront();
                     }
 
                     if (Slider* slider = findAncestor<Slider>(hit)) {
