@@ -2428,11 +2428,13 @@ struct RootConfig {
     HexColor bgColor = fromHexRGB(0x000000);
 };
 
+
 class Root : public Widget {
 private:
     bool initialized_ = false;
     bool ttfInitialized_ = false;
     bool vsyncEnabled_ = false;
+
     TextInput* focusedInput_ = nullptr;
     TextInput* hoveredInput_ = nullptr;
     TextButton* hoveredButton_ = nullptr;
@@ -2441,6 +2443,15 @@ private:
     Slider* draggedSlider_ = nullptr;
     ScrollingFrame* hoveredFrame_ = nullptr;
     ScrollingFrame* draggedFrame_ = nullptr;
+
+    std::function<void()> onBeforeRender_;
+    std::function<void()> onAfterRender_;
+    std::function<void()> onUpdate_;
+    std::function<void()> onClose_;
+
+    std::function<void(int, int)> onResize_;
+    std::function<void(float, float)> onMouseMove_;
+    std::function<void(const SDL_KeyboardEvent&)> onKeyPress_;
 
     template <typename T>
     static T* findAncestor(Widget* widget) {
@@ -2505,6 +2516,7 @@ public:
           width(opts.width),
           height(opts.height),
           resizable(opts.resizable) {
+
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             std::cerr << "SDL_Init failed: " << SDL_GetError() << '\n';
             return;
@@ -2522,18 +2534,24 @@ public:
         window = SDL_CreateWindow(title.c_str(), width, height, flags);
 
         if (!window) {
-            std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << '\n';
+            std::cerr << "SDL_CreateWindow failed: "
+                      << SDL_GetError() << '\n';
+
             if (ttfInitialized_) {
                 TTF_Quit();
                 ttfInitialized_ = false;
             }
+
             SDL_Quit();
             return;
         }
 
         renderer = SDL_CreateRenderer(window, nullptr);
+
         if (!renderer) {
-            std::cerr << "SDL_CreateRenderer failed: " << SDL_GetError() << '\n';
+            std::cerr << "SDL_CreateRenderer failed: "
+                      << SDL_GetError() << '\n';
+
             SDL_DestroyWindow(window);
             window = nullptr;
 
@@ -2541,6 +2559,7 @@ public:
                 TTF_Quit();
                 ttfInitialized_ = false;
             }
+
             SDL_Quit();
             return;
         }
@@ -2588,6 +2607,47 @@ public:
         }
     }
 
+    Root& setOnBeforeRender(std::function<void()> callback) {
+        onBeforeRender_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnAfterRender(std::function<void()> callback) {
+        onAfterRender_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnUpdate(std::function<void()> callback) {
+        onUpdate_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnClose(std::function<void()> callback) {
+        onClose_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnResize(
+        std::function<void(int, int)> callback
+    ) {
+        onResize_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnMouseMove(
+        std::function<void(float, float)> callback
+    ) {
+        onMouseMove_ = std::move(callback);
+        return *this;
+    }
+
+    Root& setOnKeyPress(
+        std::function<void(const SDL_KeyboardEvent&)> callback
+    ) {
+        onKeyPress_ = std::move(callback);
+        return *this;
+    }
+
     std::array<int, 4> get_real_size() const override {
         int currentWidth = 0;
         int currentHeight = 0;
@@ -2601,9 +2661,11 @@ public:
 
     Root& setTitle(std::string value) {
         title = std::move(value);
+
         if (window) {
             SDL_SetWindowTitle(window, title.c_str());
         }
+
         return *this;
     }
 
@@ -2619,14 +2681,17 @@ public:
         if (window) {
             SDL_SetWindowSize(window, width, height);
         }
+
         return *this;
     }
 
     Root& setResizable(bool enabled) {
         resizable = enabled;
+
         if (window) {
             SDL_SetWindowResizable(window, enabled);
         }
+
         return *this;
     }
 
@@ -2656,20 +2721,49 @@ public:
 
         while (running) {
             while (SDL_PollEvent(&event)) {
+
                 if (event.type == SDL_EVENT_QUIT) {
+                    if (onClose_) {
+                        onClose_();
+                    }
+
                     running = false;
+                }
+
+                if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+                    width = event.window.data1;
+                    height = event.window.data2;
+
+                    if (onResize_) {
+                        onResize_(width, height);
+                    }
+                }
+
+                if (event.type == SDL_EVENT_KEY_DOWN) {
+                    if (onKeyPress_) {
+                        onKeyPress_(event.key);
+                    }
                 }
 
                 if (focusedInput_ &&
                     (event.type == SDL_EVENT_TEXT_INPUT ||
                      event.type == SDL_EVENT_KEY_DOWN)) {
+
                     focusedInput_->handleEvent(event);
                 }
 
                 if (event.type == SDL_EVENT_MOUSE_MOTION) {
+
+                    const float mx = event.motion.x;
+                    const float my = event.motion.y;
+
+                    if (onMouseMove_) {
+                        onMouseMove_(mx, my);
+                    }
+
                     Widget* hit = hitTest(
-                        static_cast<int>(event.motion.x),
-                        static_cast<int>(event.motion.y)
+                        static_cast<int>(mx),
+                        static_cast<int>(my)
                     );
 
                     TextButton* button = findButton(hit);
@@ -2699,36 +2793,52 @@ public:
                         }
                     }
 
-                    const float mx = event.motion.x;
-                    const float my = event.motion.y;
+                    if (draggedSlider_) {
+                        draggedSlider_->handleMouseDrag(mx, my);
+                    }
 
-                    if (draggedSlider_) draggedSlider_->handleMouseDrag(mx, my);
-                    if (draggedFrame_) draggedFrame_->handleMouseDrag(mx, my);
+                    if (draggedFrame_) {
+                        draggedFrame_->handleMouseDrag(mx, my);
+                    }
 
                     Slider* slider = findAncestor<Slider>(hit);
+
                     if (hoveredSlider_ && hoveredSlider_ != slider) {
                         hoveredSlider_->setHovered(false);
                     }
-                    hoveredSlider_ = slider;
-                    if (hoveredSlider_) hoveredSlider_->updateHover(mx, my);
 
-                    ScrollingFrame* frame = findAncestor<ScrollingFrame>(hit);
+                    hoveredSlider_ = slider;
+
+                    if (hoveredSlider_) {
+                        hoveredSlider_->updateHover(mx, my);
+                    }
+
+                    ScrollingFrame* frame =
+                        findAncestor<ScrollingFrame>(hit);
+
                     if (hoveredFrame_ && hoveredFrame_ != frame) {
                         hoveredFrame_->clearHover();
                     }
+
                     hoveredFrame_ = frame;
-                    if (hoveredFrame_) hoveredFrame_->updateHover(mx, my);
+
+                    if (hoveredFrame_) {
+                        hoveredFrame_->updateHover(mx, my);
+                    }
                 }
 
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
                     event.button.button == SDL_BUTTON_LEFT) {
+
                     Widget* hit = hitTest(
                         static_cast<int>(event.button.x),
                         static_cast<int>(event.button.y)
                     );
 
                     TextInput* clickedInput = findInput(hit);
+
                     setFocus(clickedInput);
+
                     if (clickedInput) {
                         clickedInput->handleMouseDown(event.button.x);
                     }
@@ -2740,13 +2850,21 @@ public:
                     }
 
                     if (Slider* slider = findAncestor<Slider>(hit)) {
-                        if (slider->handleMouseDown(event.button.x, event.button.y)) {
+                        if (slider->handleMouseDown(
+                                event.button.x,
+                                event.button.y
+                            )) {
                             draggedSlider_ = slider;
                         }
                     }
 
-                    if (ScrollingFrame* frame = findAncestor<ScrollingFrame>(hit)) {
-                        if (frame->handleMouseDown(event.button.x, event.button.y)) {
+                    if (ScrollingFrame* frame =
+                            findAncestor<ScrollingFrame>(hit)) {
+
+                        if (frame->handleMouseDown(
+                                event.button.x,
+                                event.button.y
+                            )) {
                             draggedFrame_ = frame;
                         }
                     }
@@ -2754,6 +2872,7 @@ public:
 
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
                     event.button.button == SDL_BUTTON_LEFT) {
+
                     Widget* hit = hitTest(
                         static_cast<int>(event.button.x),
                         static_cast<int>(event.button.y)
@@ -2764,6 +2883,7 @@ public:
                     if (pressedButton_) {
                         TextButton* originallyPressed = pressedButton_;
                         pressedButton_ = nullptr;
+
                         originallyPressed->setPressed(false);
 
                         if (originallyPressed == releasedButton) {
@@ -2787,16 +2907,28 @@ public:
                         static_cast<int>(event.wheel.mouse_x),
                         static_cast<int>(event.wheel.mouse_y)
                     );
-                    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+
+                    const bool shift =
+                        (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
 
                     for (Widget* w = hit; w; w = w->parent) {
-                        if (auto* frame = dynamic_cast<ScrollingFrame*>(w)) {
-                            if (frame->handleWheel(event.wheel.x, event.wheel.y, shift)) {
+                        if (auto* frame =
+                                dynamic_cast<ScrollingFrame*>(w)) {
+
+                            if (frame->handleWheel(
+                                    event.wheel.x,
+                                    event.wheel.y,
+                                    shift
+                                )) {
                                 break;
                             }
                         }
                     }
                 }
+            }
+
+            if (onUpdate_) {
+                onUpdate_();
             }
 
             if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
@@ -2805,11 +2937,25 @@ public:
             }
 
             SDL_SetRenderDrawColor(
-                renderer, bgColor.r, bgColor.g, bgColor.b, bgColor.a
+                renderer,
+                bgColor.r,
+                bgColor.g,
+                bgColor.b,
+                bgColor.a
             );
+
             SDL_RenderClear(renderer);
 
+            if (onBeforeRender_) {
+                onBeforeRender_();
+            }
+
             draw(renderer);
+
+            if (onAfterRender_) {
+                onAfterRender_();
+            }
+
             SDL_RenderPresent(renderer);
 
             if (!vsyncEnabled_) {
