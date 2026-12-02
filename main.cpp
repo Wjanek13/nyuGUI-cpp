@@ -34,7 +34,6 @@ int main() {
     .setText("Click Me!")
     .setFontSize(35)
     .setFontFile("/usr/share/fonts/TTF/Iosevka-Thin.ttc")
-    .setBackgroundColor(fromHexRGB(0xFFFFFF))
     .setVisible(true)
     .setParent(&app);
 

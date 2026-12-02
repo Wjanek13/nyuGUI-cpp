@@ -1175,8 +1175,8 @@ public:
 };
 
 class TextButton : public TextLabel {
-    HexColor normalColor_ = fromHexRGB(0x0078D7);
-    HexColor hoverColor_ = fromHexRGB(0x008CF0);
+    HexColor normalColor_ = fromHexRGB(0x000000);
+    HexColor hoverColor_ = fromHexRGB(0x111111);
     HexColor pressedColor_ = fromHexRGB(0x005AAA);
 
     bool hovered_ = false;
