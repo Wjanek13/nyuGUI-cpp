@@ -860,8 +860,6 @@ private:
         TTF_Font* replacement = FontCache::acquire(path, fontSize);
 
         if (!replacement) {
-            std::cerr << "nyuGUI: could not open font '" << path
-                      << "': " << SDL_GetError() << '\n';
             return false;
         }
 
