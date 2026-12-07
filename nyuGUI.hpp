@@ -1369,7 +1369,7 @@ struct TextInputConfig {
 };
 
 class TextInput : public TextLabel {
-private:
+public:
     std::string placeholder_;
     HexColor placeholderColor_;
 
