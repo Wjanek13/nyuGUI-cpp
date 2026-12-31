@@ -206,10 +206,52 @@ struct ImageData {
     }
 };
 
+
 class ImageCache {
     static std::map<std::string, std::weak_ptr<ImageData>>& entries() {
         static std::map<std::string, std::weak_ptr<ImageData>> m;
         return m;
+    }
+
+    static bool isSvg(const std::string& path) {
+        if (path.size() < 4) return false;
+
+        std::string ext = path.substr(path.size() - 4);
+
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+            [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+
+        return ext == ".svg";
+    }
+
+    static SDL_Surface* loadSurface(const std::string& path) {
+        if (!isSvg(path)) {
+            return IMG_Load(path.c_str());
+        }
+
+        constexpr int SVG_SCALE = 3;
+
+        // SDL3_image's SVG loader needs explicit output dimensions.
+        // Use a large initial size to preserve detail.
+        constexpr int SVG_SIZE = 768;
+
+        SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+
+        if (!io) {
+            return nullptr;
+        }
+
+        SDL_Surface* surface = IMG_LoadSizedSVG_IO(
+            io,
+            SVG_SIZE,
+            SVG_SIZE
+        );
+
+        SDL_CloseIO(io);
+
+        return surface;
     }
 
 public:
@@ -218,52 +260,86 @@ public:
         return value;
     }
 
-    static std::shared_ptr<ImageData> get(SDL_Renderer* renderer, const std::string& path) {
+    static std::shared_ptr<ImageData> get(
+        SDL_Renderer* renderer,
+        const std::string& path
+    ) {
         if (!renderer || path.empty()) return nullptr;
 
         auto& m = entries();
+        const std::string cacheKey = path +
+            (isSvg(path) ? "#svg3x" : "");
 
-        auto it = m.find(path);
+        auto it = m.find(cacheKey);
+
         if (it != m.end()) {
             if (auto existing = it->second.lock()) {
                 if (existing->generation == nyuGpuGeneration()) {
                     return existing;
                 }
             }
+
             m.erase(it);
         }
 
-        SDL_Surface* surface = IMG_Load(path.c_str());
+        SDL_Surface* surface = loadSurface(path);
+
         if (!surface) {
-            std::cerr << "nyuGUI: could not load image '" << path
-                      << "': " << SDL_GetError() << '\n';
+            std::cerr << "nyuGUI: could not load image '"
+                      << path << "': " << SDL_GetError() << '\n';
             return nullptr;
         }
 
         const int limit = maxDimension();
-        if (limit > 0 && (surface->w > limit || surface->h > limit)) {
+
+        if (limit > 0 &&
+            (surface->w > limit || surface->h > limit)) {
+
             const float scale =
                 static_cast<float>(limit) /
-                static_cast<float>(std::max(surface->w, surface->h));
-            const int nw = std::max(1, static_cast<int>(surface->w * scale));
-            const int nh = std::max(1, static_cast<int>(surface->h * scale));
+                static_cast<float>(
+                    std::max(surface->w, surface->h)
+                );
 
-            if (SDL_Surface* scaled =
-                    SDL_ScaleSurface(surface, nw, nh, SDL_SCALEMODE_LINEAR)) {
+            const int nw = std::max(
+                1, static_cast<int>(surface->w * scale)
+            );
+
+            const int nh = std::max(
+                1, static_cast<int>(surface->h * scale)
+            );
+
+            if (SDL_Surface* scaled = SDL_ScaleSurface(
+                    surface,
+                    nw,
+                    nh,
+                    SDL_SCALEMODE_LINEAR
+                )) {
                 SDL_DestroySurface(surface);
                 surface = scaled;
             }
         }
 
-        SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+        SDL_Texture* texture = SDL_CreateTextureFromSurface(
+            renderer,
+            surface
+        );
+
         if (!texture) {
             std::cerr << "nyuGUI: could not create image texture: "
                       << SDL_GetError() << '\n';
+
             SDL_DestroySurface(surface);
             return nullptr;
         }
 
+        SDL_SetTextureScaleMode(
+            texture,
+            SDL_SCALEMODE_LINEAR
+        );
+
         auto data = std::make_shared<ImageData>();
+
         data->texture = texture;
         data->width = surface->w;
         data->height = surface->h;
@@ -273,14 +349,19 @@ public:
         SDL_DestroySurface(surface);
 
         for (auto e = m.begin(); e != m.end();) {
-            if (e->second.expired()) e = m.erase(e);
-            else ++e;
+            if (e->second.expired()) {
+                e = m.erase(e);
+            } else {
+                ++e;
+            }
         }
 
-        m[path] = data;
+        m[cacheKey] = data;
+
         return data;
     }
 };
+
 
 class Widget;
 
