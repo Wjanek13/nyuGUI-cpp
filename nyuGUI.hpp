@@ -231,8 +231,6 @@ class ImageCache {
             return IMG_Load(path.c_str());
         }
 
-        constexpr int SVG_SCALE = 3;
-
         // SDL3_image's SVG loader needs explicit output dimensions.
         // Use a large initial size to preserve detail.
         constexpr int SVG_SIZE = 768;
