@@ -226,14 +226,14 @@ class ImageCache {
         return ext == ".svg";
     }
 
-    static SDL_Surface* loadSurface(const std::string& path) {
+    // SVG rasterization resolution multiplier
+    static constexpr int SVG_SCALE = 3;
+
+    // For SVGs, rasterize at a higher resolution.
+    static SDL_Surface* loadSurface(const std::string& path, int targetWidth = 256, int targetHeight = 256) {
         if (!isSvg(path)) {
             return IMG_Load(path.c_str());
         }
-
-        // SDL3_image's SVG loader needs explicit output dimensions.
-        // Use a large initial size to preserve detail.
-        constexpr int SVG_SIZE = 768;
 
         SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
 
@@ -241,11 +241,7 @@ class ImageCache {
             return nullptr;
         }
 
-        SDL_Surface* surface = IMG_LoadSizedSVG_IO(
-            io,
-            SVG_SIZE,
-            SVG_SIZE
-        );
+        SDL_Surface* surface = IMG_LoadSizedSVG_IO(io, targetWidth * SVG_SCALE, targetHeight * SVG_SCALE);
 
         SDL_CloseIO(io);
 
