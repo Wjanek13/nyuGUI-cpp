@@ -658,7 +658,7 @@ struct ImageLabelConfig {
 };
 
 class ImageLabel : public Widget {
-private:
+public:
     mutable std::shared_ptr<ImageData> image_;
     mutable bool loadFailed_ = false;
     std::string imagePath_;
@@ -686,7 +686,6 @@ private:
         return true;
     }
 
-public:
     ScaleMode scaleMode = ScaleMode::Fit;
 
     explicit ImageLabel(const ImageLabelConfig& opts = {})
@@ -902,7 +901,7 @@ struct TextLabelConfig {
 };
 
 class TextLabel : public Widget {
-private:
+public:
     std::string fontPath_;
     bool externalFont_ = false;
     bool ownsFont_ = false;
@@ -945,7 +944,6 @@ private:
         return true;
     }
 
-protected:
     void releaseTextTexture() const {
         nyuDestroyTexture(textTexture_, textTextureGeneration_);
         textTexture_ = nullptr;
@@ -1019,7 +1017,6 @@ protected:
         return text;
     }
 
-public:
     std::string text;
     std::string align = "center";
     TTF_Font* font = nullptr;
@@ -1248,14 +1245,13 @@ public:
 };
 
 class TextButton : public TextLabel {
-protected:
+public:
     HexColor getDrawBackgroundColor() const override {
         if (pressed_) return pressedColor_;
         if (hovered_) return hoverColor_;
         return normalColor_;
     }
 
-public:
     HexColor normalColor_ = fromHexRGB(0x000000);
     HexColor hoverColor_ = fromHexRGB(0x666666);
     HexColor pressedColor_ = fromHexRGB(0xFFFFFF);
@@ -1558,14 +1554,12 @@ public:
         notifyChanged();
     }
 
-protected:
     HexColor getDrawBackgroundColor() const override {
         if (focused_) return focusedBgColor_;
         if (hovered_) return hoverBgColor_;
         return bgColor;
     }
 
-public:
     explicit TextInput(const TextInputConfig& opts = {})
         : TextLabel(TextLabelConfig{
               .parent = opts.parent,
@@ -1895,7 +1889,7 @@ struct SliderConfig {
 };
 
 class Slider : public Widget {
-private:
+public:
     float minVal_;
     float maxVal_;
     float value_;
@@ -1993,7 +1987,6 @@ private:
         applyValue(minVal_ + t * (maxVal_ - minVal_));
     }
 
-public:
     explicit Slider(const SliderConfig& opts = {})
         : Widget(WidgetConfig{
               .parent = opts.parent,
@@ -2184,7 +2177,7 @@ struct ScrollingFrameConfig {
 };
 
 class ScrollingFrame : public Widget {
-private:
+public:
     enum class Part { None, VThumb, HThumb };
 
     static constexpr float kMinThumb = 20.0f;
@@ -2306,7 +2299,6 @@ private:
         SDL_RenderFillRect(renderer, &thumb);
     }
 
-public:
     explicit ScrollingFrame(const ScrollingFrameConfig& opts = {})
         : Widget(WidgetConfig{
               .parent = opts.parent,
@@ -2503,7 +2495,7 @@ struct RootConfig {
 
 
 class Root : public Widget {
-private:
+public:
     bool initialized_ = false;
     bool ttfInitialized_ = false;
     bool vsyncEnabled_ = false;
@@ -2574,7 +2566,6 @@ private:
         }
     }
 
-public:
     std::string title;
     int width = 800;
     int height = 600;
